@@ -99,7 +99,7 @@ export const LabsAndAudioPanel: React.FC<LabsAndAudioPanelProps> = ({
                   step={item.step}
                   value={labs[item.k]}
                   onChange={(e) => updateLab(item.k, Number(e.target.value))}
-                  className={`font-mono-num mt-1.5 w-full rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2 py-1 text-sm font-bold ${
+                  className={`vp-num mt-1.5 w-full rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2 py-1 text-sm font-bold ${
                     item.warn ? 'text-[var(--vp-abp)]' : 'text-[var(--vp-ecg)]'
                   }`}
                 />
@@ -120,7 +120,7 @@ export const LabsAndAudioPanel: React.FC<LabsAndAudioPanelProps> = ({
                   onClick={() =>
                     clinicalAudio.playAuscultation('heart', state.heartSound, state.lungSound, state.hr, state.rr)
                   }
-                  className="flex min-h-[34px] cursor-pointer items-center gap-1 rounded-md bg-[#005a9c] px-3 text-xs font-bold text-white hover:bg-[#0077b6]"
+                  className="flex min-h-[36px] cursor-pointer items-center gap-1 rounded-md bg-[#0076a3] px-3 text-[13px] font-bold text-white hover:bg-[#008fc1]"
                 >
                   <Volume2 className="h-3.5 w-3.5" /> Listen
                 </button>
@@ -173,7 +173,7 @@ export const LabsAndAudioPanel: React.FC<LabsAndAudioPanelProps> = ({
                   onClick={() =>
                     clinicalAudio.playAuscultation('lung', state.heartSound, state.lungSound, state.hr, state.rr)
                   }
-                  className="flex min-h-[34px] cursor-pointer items-center gap-1 rounded-md bg-[#005a9c] px-3 text-xs font-bold text-white hover:bg-[#0077b6]"
+                  className="flex min-h-[36px] cursor-pointer items-center gap-1 rounded-md bg-[#0076a3] px-3 text-[13px] font-bold text-white hover:bg-[#008fc1]"
                 >
                   <Volume2 className="h-3.5 w-3.5" /> Listen
                 </button>

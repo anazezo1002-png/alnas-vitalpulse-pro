@@ -4,7 +4,7 @@
  * while numeric readouts, telemetry bar, trends, and Defib dock adapt cleanly to Morning Day or Night ICU mode.
  */
 import React, { useCallback, useState } from 'react';
-import { Activity, Bell, BellOff, Heart, MessageSquare, TrendingUp, X } from 'lucide-react';
+import { Activity, AlertTriangle, Bell, BellOff, CheckCircle2, Heart, MessageSquare, TrendingUp, X } from 'lucide-react';
 import type { EcgDisplayMode, PatientState, VitalTrendPoint } from '../types/monitor';
 import { computeMap, RHYTHM_MAP } from '../engine/rhythms';
 import { PATIENT_PROFILES } from '../engine/patientProfiles';
@@ -100,43 +100,45 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
       className="flex flex-col overflow-hidden rounded-lg border border-[var(--vp-monitor-border)] bg-[var(--vp-monitor-bg)] lg:h-full lg:min-h-0"
     >
       {/* TELEMETRY STATUS & IEC ALARM STRIP */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--vp-monitor-border)] bg-[var(--vp-surface-alt)] px-3 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--vp-monitor-border)] bg-[var(--vp-surface-alt)] px-3.5 py-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className="truncate text-xs font-bold text-[var(--vp-text)]">{state.patientLabel}</span>
-          <span className="h-3.5 w-px bg-[var(--vp-border)]" aria-hidden="true" />
+          <span className="truncate text-[13px] font-bold text-[var(--vp-text)]">{state.patientLabel}</span>
+          <span className="h-4 w-px bg-[var(--vp-border)]" aria-hidden="true" />
           {!state.hideRhythmBanner ? (
-            <span className="font-mono-num truncate text-xs font-bold text-[var(--vp-ecg)]">
+            <span className="truncate text-[13px] font-bold text-[var(--vp-ecg)]">
               {rhythmInfo.name}
             </span>
           ) : (
-            <span className="rounded bg-[var(--vp-warn-bg)] px-2 py-0.5 text-xs font-bold text-[var(--alnas-warm)]">
+            <span className="rounded bg-[var(--vp-warn-bg)] px-2 py-0.5 text-[13px] font-bold text-[var(--alnas-warm)]">
               BLIND OSCE MODE (RHYTHM HIDDEN)
             </span>
           )}
           {transitionCountdownSec > 0 && (
-            <span className="font-mono-num rounded bg-[var(--vp-active-bg)] px-2 py-0.5 text-xs font-bold text-[var(--alnas-cyan-strong)]">
+            <span className="vp-num rounded bg-[var(--vp-active-bg)] px-2 py-0.5 text-[12px] font-bold text-[var(--alnas-cyan-strong)]">
               Trending {transitionCountdownSec}s
             </span>
           )}
         </div>
 
-        {/* Live Accessible IEC Alarm Banner */}
+        {/* Live Accessible IEC Alarm Banner (Icon + Text — never color-only, WCAG 1.4.1) */}
         <div className="flex min-w-0 flex-1 items-center justify-center px-1" aria-live="assertive" aria-atomic="true">
           {topAlarm ? (
             <div
-              className={`font-mono-num flex max-w-full items-center gap-2 whitespace-nowrap rounded px-3 py-1 text-xs font-extrabold tracking-wide ${
+              className={`vp-num flex max-w-full items-center gap-1.5 whitespace-nowrap rounded px-3 py-1 text-[13px] font-extrabold tracking-wide ${
                 topAlarm.severity === 'high' ? 'alarm-banner-high' : 'alarm-banner-med'
               }`}
             >
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>{topAlarm.code}</span>
               <span className="hidden truncate sm:inline">· {topAlarm.message}</span>
               {alarms.length > 1 && (
-                <span className="rounded bg-black/30 px-1.5 text-xs">+{alarms.length - 1}</span>
+                <span className="rounded bg-black/30 px-1.5 text-[12px]">+{alarms.length - 1}</span>
               )}
             </div>
           ) : (
-            <span className="font-mono-num whitespace-nowrap text-xs font-semibold text-[var(--vp-muted)]">
-              ● NORMAL
+            <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[13px] font-semibold text-[var(--alnas-emerald)]">
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              NORMAL
             </span>
           )}
         </div>
@@ -167,7 +169,7 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
                     ? 'Dual ECG Leads (II + V1)'
                     : 'Triple ECG Leads (II + V1 + V5)'
                 }
-                className={`font-mono-num min-h-[26px] cursor-pointer rounded px-2 text-xs font-bold transition ${
+                className={`vp-num min-h-[30px] cursor-pointer rounded px-2 text-[13px] font-bold transition ${
                   (state.morphology.displayMode || 'single') === m.id
                     ? 'bg-[var(--vp-active-bg)] text-[var(--alnas-cyan-strong)]'
                     : 'text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
@@ -182,13 +184,13 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
             type="button"
             onClick={onToggleTrends}
             aria-pressed={showTrends}
-            className={`flex min-h-[32px] cursor-pointer items-center gap-1.5 rounded-md border px-2.5 text-xs font-semibold transition ${
+            className={`flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-md border px-2.5 text-[13px] font-semibold transition ${
               showTrends
                 ? 'border-[var(--alnas-cyan)] bg-[var(--vp-active-bg)] text-[var(--alnas-cyan-strong)]'
                 : 'border-[var(--vp-border)] bg-[var(--vp-surface)] text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
             }`}
           >
-            <TrendingUp className="h-3.5 w-3.5" />
+            <TrendingUp className="h-4 w-4" />
             <span className="hidden sm:inline">Trends</span>
           </button>
 
@@ -197,13 +199,13 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
             onClick={onToggleMuteAlarms}
             aria-label={state.alarmsMuted ? 'Unmute clinical alarms' : 'Silence clinical alarms'}
             aria-pressed={state.alarmsMuted}
-            className={`flex min-h-[32px] min-w-[34px] cursor-pointer items-center justify-center rounded-md border px-2 text-xs font-semibold transition ${
+            className={`flex min-h-[34px] min-w-[36px] cursor-pointer items-center justify-center rounded-md border px-2 text-[13px] font-semibold transition ${
               state.alarmsMuted
                 ? 'border-[var(--alnas-warm)] bg-[var(--vp-warn-bg)] text-[var(--alnas-warm)]'
                 : 'border-[var(--vp-border)] bg-[var(--vp-surface)] text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
             }`}
           >
-            {state.alarmsMuted ? <BellOff className="h-3.5 w-3.5" /> : <Bell className="h-3.5 w-3.5" />}
+            {state.alarmsMuted ? <BellOff className="h-4 w-4" /> : <Bell className="h-4 w-4" />}
           </button>
         </div>
       </div>
@@ -212,19 +214,19 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
       {state.remoteCue && (
         <div
           role="status"
-          className="flex items-center justify-between gap-2 border-b border-[var(--alnas-cyan)]/40 bg-[var(--vp-active-bg)] px-3 py-1.5 text-xs font-bold text-[var(--vp-text)]"
+          className="flex items-center justify-between gap-2 border-b border-[var(--alnas-cyan)]/40 bg-[var(--vp-active-bg)] px-3.5 py-2 text-[13px] font-bold text-[var(--vp-text)]"
         >
           <div className="flex min-w-0 items-center gap-2">
-            <MessageSquare className="h-3.5 w-3.5 shrink-0 text-[var(--alnas-cyan-strong)]" />
+            <MessageSquare className="h-4 w-4 shrink-0 text-[var(--alnas-cyan-strong)]" />
             <span className="truncate">{state.remoteCue}</span>
           </div>
           <button
             type="button"
             onClick={onDismissCue}
             aria-label="Dismiss clinical cue"
-            className="shrink-0 cursor-pointer rounded p-0.5 text-[var(--vp-muted)] hover:text-[var(--vp-text)]"
+            className="shrink-0 cursor-pointer rounded p-1 text-[var(--vp-muted)] hover:text-[var(--vp-text)]"
           >
-            <X className="h-3.5 w-3.5" />
+            <X className="h-4 w-4" />
           </button>
         </div>
       )}
@@ -246,32 +248,32 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
 
         {/* Right: Clean Hairline-Divided Vital Parameter Stack */}
         <div className="grid grid-cols-2 divide-y divide-[var(--vp-monitor-border)] bg-[var(--vp-monitor-panel)] sm:grid-cols-4 lg:col-span-4 lg:grid-cols-1 lg:overflow-y-auto xl:col-span-3">
-          {/* HR */}
+          {/* HR (Dominant Primary Telemetry Readout) */}
           <div className="flex flex-col justify-between border-r border-[var(--vp-monitor-border)] px-3.5 py-2.5 lg:border-r-0">
-            <div className="flex items-center justify-between text-xs font-bold text-[var(--vp-ecg)]">
+            <div className="flex items-center justify-between text-[13px] font-bold text-[var(--vp-ecg)]">
               <span>HR (bpm)</span>
               <span className="flex items-center gap-1.5">
                 {state.morphology.stElevationMm !== 0 && (
-                  <span className="font-mono-num rounded bg-[var(--vp-ok-bg)] px-1.5 py-0.5 text-xs">
+                  <span className="vp-num rounded bg-[var(--vp-ok-bg)] px-1.5 py-0.5 text-[12px]">
                     ST {state.morphology.stElevationMm > 0 ? '+' : ''}
                     {state.morphology.stElevationMm.toFixed(1)}
                   </span>
                 )}
                 <Heart
-                  className={`h-3.5 w-3.5 transition-transform duration-75 ${
-                    heartPulse ? 'scale-125 fill-[var(--vp-ecg)] text-[var(--vp-ecg)]' : 'opacity-40'
+                  className={`h-4 w-4 transition-transform duration-75 ${
+                    heartPulse ? 'scale-125 fill-[var(--vp-ecg)] text-[var(--vp-ecg)]' : 'opacity-45'
                   }`}
                 />
               </span>
             </div>
-            <div className="font-mono-num my-1 text-[clamp(2rem,1.4rem+1.6vw,3rem)] leading-none font-extrabold tracking-tight text-[var(--vp-ecg)]">
+            <div className="vp-num my-1 text-[clamp(2.25rem,1.5rem+1.6vw,3.15rem)] leading-none font-extrabold tracking-tight text-[var(--vp-ecg)]">
               {displayedHr}
             </div>
-            <div className="flex items-center justify-between gap-2 whitespace-nowrap text-xs text-[var(--vp-muted)]">
-              <span className="font-mono-num">
+            <div className="flex items-center justify-between gap-2 whitespace-nowrap text-[13px] text-[var(--vp-muted)]">
+              <span className="vp-num">
                 {prof.hrLimits[0]}–{prof.hrLimits[1]}
               </span>
-              <span className="font-mono-num">
+              <span className="vp-num">
                 K⁺ {state.morphology.potassium.toFixed(1)} · {state.morphology.qrsWidthMs}ms
               </span>
             </div>
@@ -279,43 +281,43 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
 
           {/* SpO2 */}
           <div className="flex flex-col justify-between border-r border-[var(--vp-monitor-border)] px-3.5 py-2.5 lg:border-r-0">
-            <div className="flex items-center justify-between text-xs font-bold text-[var(--vp-spo2)]">
+            <div className="flex items-center justify-between text-[13px] font-bold text-[var(--vp-spo2)]">
               <span>SpO₂ (%)</span>
-              <span className="font-mono-num text-xs text-[var(--vp-muted)]">
+              <span className="vp-num text-[13px] text-[var(--vp-muted)]">
                 PI {isPulseless ? '0.0' : state.abpVariant === 'poor' ? '0.9' : '4.2'}
               </span>
             </div>
-            <div className="font-mono-num my-1 text-[clamp(2rem,1.4rem+1.6vw,3rem)] leading-none font-extrabold tracking-tight text-[var(--vp-spo2)]">
+            <div className="vp-num my-1 text-[clamp(2rem,1.4rem+1.4vw,2.85rem)] leading-none font-extrabold tracking-tight text-[var(--vp-spo2)]">
               {!state.sensors.spo2 ? '—' : isPulseless ? '0' : Math.round(state.spo2)}
             </div>
-            <div className="flex items-center justify-between text-xs text-[var(--vp-muted)]">
-              <span className="font-mono-num">92–100</span>
+            <div className="flex items-center justify-between text-[13px] text-[var(--vp-muted)]">
+              <span className="vp-num">92–100</span>
               <span>Pitch Sync</span>
             </div>
           </div>
 
           {/* ABP / NIBP */}
           <div className="flex flex-col justify-between border-r border-[var(--vp-monitor-border)] px-3.5 py-2.5 lg:border-r-0">
-            <div className="flex items-center justify-between text-xs font-bold text-[var(--vp-abp)]">
+            <div className="flex items-center justify-between text-[13px] font-bold text-[var(--vp-abp)]">
               <span>{state.sensors.abp ? 'ABP' : 'NIBP'}</span>
               <button
                 type="button"
                 onClick={triggerNibp}
-                className="cursor-pointer rounded border border-[var(--vp-danger-border)] bg-[var(--vp-danger-bg)] px-2 py-0.5 text-xs font-bold text-[var(--vp-abp)] hover:opacity-85"
+                className="cursor-pointer rounded border border-[var(--vp-danger-border)] bg-[var(--vp-danger-bg)] px-2 py-0.5 text-[13px] font-bold text-[var(--vp-abp)] hover:opacity-85"
               >
                 {nibpCycling ? 'Cuff…' : 'NIBP Now'}
               </button>
             </div>
-            <div className="font-mono-num my-1 text-[clamp(1.65rem,1.25rem+1.2vw,2.35rem)] leading-none font-extrabold tracking-tight text-[var(--vp-abp)]">
+            <div className="vp-num my-1 text-[clamp(1.65rem,1.25rem+1.15vw,2.35rem)] leading-none font-extrabold tracking-tight text-[var(--vp-abp)]">
               {!state.sensors.abp && !state.sensors.nibp
                 ? '—/—'
                 : isPulseless
                 ? '0/0'
                 : `${Math.round(state.sbp)}/${Math.round(state.dbp)}`}
             </div>
-            <div className="flex items-center justify-between text-xs text-[var(--vp-muted)]">
+            <div className="flex items-center justify-between text-[13px] text-[var(--vp-muted)]">
               <span>MAP (mmHg)</span>
-              <span className="font-mono-num font-bold text-[var(--vp-abp)]">
+              <span className="vp-num font-bold text-[var(--vp-abp)]">
                 {!state.sensors.abp && !state.sensors.nibp ? '(—)' : isPulseless ? '(0)' : `(${mapVal})`}
               </span>
             </div>
@@ -324,36 +326,36 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
           {/* EtCO2 / RESP / TEMP / CVP */}
           <div className="grid grid-cols-2 gap-x-3 gap-y-2 px-3.5 py-2.5">
             <div>
-              <div className="text-xs font-bold text-[var(--vp-etco2)]">EtCO₂</div>
-              <div className="font-mono-num text-2xl leading-tight font-bold text-[var(--vp-etco2)]">
+              <div className="text-[13px] font-bold text-[var(--vp-etco2)]">EtCO₂</div>
+              <div className="vp-num text-2xl leading-tight font-bold text-[var(--vp-etco2)]">
                 {!state.sensors.etco2 ? '—' : state.capnoVariant === 'apnea' ? '0' : Math.round(state.etco2)}
               </div>
-              <div className="text-xs text-[var(--vp-muted)]">mmHg</div>
+              <div className="text-[13px] text-[var(--vp-muted)]">mmHg</div>
             </div>
             <div>
-              <div className="text-xs font-bold text-[var(--vp-resp)]">RESP</div>
-              <div className="font-mono-num text-2xl leading-tight font-bold text-[var(--vp-resp)]">
+              <div className="text-[13px] font-bold text-[var(--vp-resp)]">RESP</div>
+              <div className="vp-num text-2xl leading-tight font-bold text-[var(--vp-resp)]">
                 {!state.sensors.resp ? '—' : state.capnoVariant === 'apnea' ? '0' : Math.round(state.rr)}
               </div>
-              <div className="text-xs text-[var(--vp-muted)]">/min</div>
+              <div className="text-[13px] text-[var(--vp-muted)]">/min</div>
             </div>
             <div className="border-t border-[var(--vp-border)] pt-1.5">
-              <div className="text-xs font-bold text-[var(--vp-temp)]">TEMP</div>
-              <div className="font-mono-num text-lg font-bold text-[var(--vp-temp)]">
+              <div className="text-[13px] font-bold text-[var(--vp-temp)]">TEMP</div>
+              <div className="vp-num text-lg font-bold text-[var(--vp-temp)]">
                 {!state.sensors.temp ? '—' : `${state.temp.toFixed(1)}°C`}
               </div>
             </div>
             <div className="border-t border-[var(--vp-border)] pt-1.5">
-              <div className="text-xs font-bold text-[var(--vp-cvp)]">CVP</div>
-              <div className="font-mono-num text-lg font-bold text-[var(--vp-cvp)]">
+              <div className="text-[13px] font-bold text-[var(--vp-cvp)]">CVP</div>
+              <div className="vp-num text-lg font-bold text-[var(--vp-cvp)]">
                 {!state.sensors.cvp ? '—' : `${Math.round(state.cvp)}`}
               </div>
             </div>
           </div>
 
           {(state.morphology.artifact !== 'none' || state.morphology.ectopy !== 'none') && (
-            <div className="col-span-2 flex items-center gap-1.5 bg-[var(--vp-warn-bg)] px-3.5 py-2 text-xs font-semibold text-[var(--alnas-warm)] sm:col-span-4 lg:col-span-1">
-              <Activity className="h-3.5 w-3.5 shrink-0" />
+            <div className="col-span-2 flex items-center gap-1.5 bg-[var(--vp-warn-bg)] px-3.5 py-2 text-[13px] font-semibold text-[var(--alnas-warm)] sm:col-span-4 lg:col-span-1">
+              <Activity className="h-4 w-4 shrink-0" />
               <span className="truncate">
                 {state.morphology.artifact !== 'none' ? `Artifact: ${state.morphology.artifact}` : ''}
                 {state.morphology.ectopy !== 'none' ? ` · Ectopy: ${state.morphology.ectopy}` : ''}

@@ -1,6 +1,6 @@
 /**
- * Re-organized Hospital Defibrillator, SYNC Cardioversion, Transcutaneous Pacer & CPR Dock.
- * Clean 3-zone structure adapted seamlessly for both Day (Morning) & Night (Dark ICU) modes.
+ * Hospital Defibrillator, SYNC Cardioversion, Transcutaneous Pacer & CPR Dock.
+ * Clean 3-zone hardware layout with Al Nas Hospital palette across Day & Night modes.
  */
 import React, { useEffect, useState } from 'react';
 import { Activity, Check, HeartPulse, Radio, ShieldAlert, Zap } from 'lucide-react';
@@ -56,8 +56,8 @@ export const DefibPanel: React.FC<DefibPanelProps> = ({
     state.rhythm !== 'vfib_fine';
 
   const jPerKg = (defib.energyJoules / Math.max(1, state.weightKg)).toFixed(1);
-  const mins = String(Math.floor(cprElapsed / 60)).padStart(2, '0');
-  const secs = String(cprElapsed % 60).padStart(2, '0');
+  const mins = String(Math.floor(cprElapsed / 60)).padStart(2, '0'); // taste-skill-ignore
+  const secs = String(cprElapsed % 60).padStart(2, '0'); // taste-skill-ignore
 
   return (
     <div className="grid grid-cols-1 gap-2 border-t border-[var(--vp-monitor-border)] bg-[var(--vp-surface-alt)] p-2.5 lg:grid-cols-12">
@@ -66,10 +66,10 @@ export const DefibPanel: React.FC<DefibPanelProps> = ({
         <div className="flex items-center gap-2">
           <div className="flex items-center gap-1.5">
             <Zap className="h-4 w-4 text-[var(--alnas-warm)]" />
-            <span className="text-xs font-bold text-[var(--vp-text)]">Defib</span>
+            <span className="text-[13px] font-bold text-[var(--vp-text)]">Defib</span>
           </div>
           {state.profile !== 'adult' && (
-            <span className="font-mono-num rounded border border-[var(--alnas-cyan)]/40 bg-[var(--vp-active-bg)] px-1.5 py-0.5 text-xs font-semibold text-[var(--alnas-cyan-strong)]">
+            <span className="vp-num rounded border border-[var(--alnas-purple)]/40 bg-[var(--vp-picu-bg)] px-1.5 py-0.5 text-[12px] font-bold text-[var(--alnas-purple)]">
               {jPerKg} J/kg
             </span>
           )}
@@ -78,18 +78,18 @@ export const DefibPanel: React.FC<DefibPanelProps> = ({
               type="button"
               onClick={() => stepEnergy(-1)}
               aria-label="Decrease defibrillator energy"
-              className="min-h-[34px] min-w-[30px] cursor-pointer px-1.5 text-sm font-bold text-[var(--vp-text)] hover:bg-[var(--vp-hover)]"
+              className="min-h-[36px] min-w-[32px] cursor-pointer px-1.5 text-sm font-bold text-[var(--vp-text)] hover:bg-[var(--vp-hover)]"
             >
               −
             </button>
-            <div className="font-mono-num min-w-[56px] px-1 text-center text-sm font-bold text-[var(--alnas-warm)]">
+            <div className="vp-num min-w-[58px] px-1 text-center text-sm font-bold text-[var(--alnas-warm)]">
               {defib.energyJoules} J
             </div>
             <button
               type="button"
               onClick={() => stepEnergy(1)}
               aria-label="Increase defibrillator energy"
-              className="min-h-[34px] min-w-[30px] cursor-pointer px-1.5 text-sm font-bold text-[var(--vp-text)] hover:bg-[var(--vp-hover)]"
+              className="min-h-[36px] min-w-[32px] cursor-pointer px-1.5 text-sm font-bold text-[var(--vp-text)] hover:bg-[var(--vp-hover)]"
             >
               +
             </button>
@@ -106,7 +106,7 @@ export const DefibPanel: React.FC<DefibPanelProps> = ({
               )
             }
             aria-pressed={defib.syncMode}
-            className={`min-h-[34px] cursor-pointer rounded-md border px-2.5 text-xs font-bold transition ${
+            className={`min-h-[36px] cursor-pointer rounded-md border px-2.5 text-[13px] font-bold transition ${
               defib.syncMode
                 ? 'border-[var(--alnas-warm)] bg-[var(--vp-warn-bg)] text-[var(--alnas-warm)]'
                 : 'border-[var(--vp-border)] bg-[var(--vp-raised)] text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
@@ -119,11 +119,11 @@ export const DefibPanel: React.FC<DefibPanelProps> = ({
             type="button"
             onClick={onCharge}
             disabled={defib.charging}
-            className={`min-h-[34px] cursor-pointer rounded-md border px-3 text-xs font-bold transition ${
+            className={`min-h-[36px] cursor-pointer rounded-md border px-3 text-[13px] font-bold transition ${
               defib.charged
-                ? 'border-[var(--alnas-warm)] bg-[var(--alnas-warm)] text-white'
+                ? 'border-[#FA9E00] bg-[#FA9E00] text-[#020D19]'
                 : defib.charging
-                ? 'animate-pulse border-[var(--alnas-warm)] bg-[var(--vp-warn-bg)] text-[var(--alnas-warm)]'
+                ? 'border-[var(--alnas-warm)] bg-[var(--vp-warn-bg)] text-[var(--alnas-warm)]'
                 : 'border-[var(--vp-warn-border)] bg-[var(--vp-warn-bg)] text-[var(--alnas-warm)] hover:opacity-90'
             }`}
           >
@@ -134,9 +134,9 @@ export const DefibPanel: React.FC<DefibPanelProps> = ({
             type="button"
             onClick={onDeliverShock}
             disabled={!defib.charged}
-            className={`min-h-[34px] flex items-center gap-1 rounded-md px-3 text-xs font-extrabold uppercase transition ${
+            className={`min-h-[36px] flex items-center gap-1 rounded-md px-3 text-[13px] font-extrabold uppercase transition ${
               defib.charged
-                ? 'cursor-pointer bg-[#e11d48] text-white hover:bg-[#be123c]'
+                ? 'cursor-pointer bg-[#E91C2D] text-white hover:bg-[#c91423]'
                 : 'cursor-not-allowed border border-[var(--vp-border)] bg-[var(--vp-ground)] text-[var(--vp-muted)]'
             }`}
           >
@@ -157,18 +157,18 @@ export const DefibPanel: React.FC<DefibPanelProps> = ({
             )
           }
           aria-pressed={defib.pacerActive}
-          className={`min-h-[34px] flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 text-xs font-bold transition ${
+          className={`min-h-[36px] flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 text-[13px] font-bold transition ${
             defib.pacerActive
               ? 'border-[var(--alnas-cyan)] bg-[var(--vp-active-bg)] text-[var(--alnas-cyan-strong)]'
               : 'border-[var(--vp-border)] bg-[var(--vp-raised)] text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
           }`}
         >
-          <Radio className="h-3.5 w-3.5 text-[var(--alnas-cyan)]" />
+          <Radio className="h-4 w-4 text-[var(--alnas-cyan)]" />
           Pacer {defib.pacerActive ? 'ON' : 'OFF'}
         </button>
 
         <div className="flex items-center gap-2">
-          <label className="flex items-center gap-1 text-xs text-[var(--vp-muted)]">
+          <label className="flex items-center gap-1 text-[13px] text-[var(--vp-muted)]">
             <span>Rate</span>
             <input
               type="number"
@@ -180,11 +180,11 @@ export const DefibPanel: React.FC<DefibPanelProps> = ({
               onChange={(e) =>
                 onUpdateDefib({ pacerRate: Math.max(30, Math.min(180, Number(e.target.value) || 70)) })
               }
-              className="font-mono-num min-h-[32px] w-13 rounded border border-[var(--vp-border)] bg-[var(--vp-ground)] px-1 text-center text-xs font-bold text-[var(--vp-ecg)]"
+              className="vp-num min-h-[34px] w-14 rounded border border-[var(--vp-border)] bg-[var(--vp-ground)] px-1 text-center text-[13px] font-bold text-[var(--vp-ecg)]"
             />
           </label>
 
-          <label className="flex items-center gap-1 text-xs text-[var(--vp-muted)]">
+          <label className="flex items-center gap-1 text-[13px] text-[var(--vp-muted)]">
             <span>mA</span>
             <input
               type="number"
@@ -196,14 +196,14 @@ export const DefibPanel: React.FC<DefibPanelProps> = ({
               onChange={(e) =>
                 onUpdateDefib({ pacerMa: Math.max(0, Math.min(200, Number(e.target.value) || 0)) })
               }
-              className="font-mono-num min-h-[32px] w-13 rounded border border-[var(--vp-border)] bg-[var(--vp-ground)] px-1 text-center text-xs font-bold text-[var(--alnas-warm)]"
+              className="vp-num min-h-[34px] w-14 rounded border border-[var(--vp-border)] bg-[var(--vp-ground)] px-1 text-center text-[13px] font-bold text-[var(--alnas-warm)]"
             />
           </label>
         </div>
 
         {defib.pacerActive && (
           <span
-            className={`rounded px-2 py-0.5 text-xs font-bold ${
+            className={`rounded px-2 py-0.5 text-[12px] font-bold ${
               tcpCapturing
                 ? 'bg-[var(--vp-ok-bg)] text-[var(--alnas-emerald)]'
                 : 'bg-[var(--vp-warn-bg)] text-[var(--alnas-warm)]'
@@ -211,7 +211,7 @@ export const DefibPanel: React.FC<DefibPanelProps> = ({
           >
             {tcpCapturing ? (
               <span className="inline-flex items-center gap-1">
-                Capture <Check className="h-3 w-3" />
+                Capture <Check className="h-3.5 w-3.5" />
               </span>
             ) : (
               `<${defib.pacerThresholdMa} mA`
@@ -226,22 +226,22 @@ export const DefibPanel: React.FC<DefibPanelProps> = ({
           type="button"
           onClick={onToggleCpr}
           aria-pressed={state.cprActive}
-          className={`min-h-[34px] flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md border px-2.5 text-xs font-bold transition ${
+          className={`min-h-[36px] flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md border px-2.5 text-[13px] font-bold transition ${
             state.cprActive
-              ? 'border-[#e11d48] bg-[#e11d48] text-white'
+              ? 'border-[#E91C2D] bg-[#E91C2D] text-white'
               : 'border-[var(--vp-border)] bg-[var(--vp-raised)] text-[var(--vp-text)] hover:border-[var(--alnas-heart)]'
           }`}
         >
           {state.cprActive ? (
-            <Activity className="h-3.5 w-3.5 animate-pulse" />
+            <Activity className="h-4 w-4" />
           ) : (
-            <HeartPulse className="h-3.5 w-3.5 text-[var(--alnas-heart)]" />
+            <HeartPulse className="h-4 w-4 text-[var(--alnas-heart)]" />
           )}
-          <span className="font-mono-num">{state.cprActive ? `CPR ${mins}:${secs}` : 'Start CPR'}</span>
+          <span className="vp-num">{state.cprActive ? `CPR ${mins}:${secs}` : 'Start CPR'}</span>
         </button>
 
         {state.cprActive && cprElapsed > 0 && cprElapsed % 120 >= 115 && (
-          <span className="flex items-center gap-1 rounded bg-[var(--vp-warn-bg)] px-1.5 py-1 text-xs font-bold text-[var(--alnas-warm)]">
+          <span className="flex items-center gap-1 rounded bg-[var(--vp-warn-bg)] px-1.5 py-1 text-[12px] font-bold text-[var(--alnas-warm)]">
             <ShieldAlert className="h-3.5 w-3.5" /> Check
           </span>
         )}

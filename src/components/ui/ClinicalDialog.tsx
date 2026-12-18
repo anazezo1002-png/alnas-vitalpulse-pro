@@ -96,21 +96,22 @@ export const ClinicalDialog: React.FC<ClinicalDialogProps> = ({
       {...({ closedby: 'any' } as Record<string, string>)}
       className={`vp-dialog ${maxWidthClass} max-h-[92dvh]`}
     >
-      <div className="grid h-[3px] w-full shrink-0 grid-cols-12" aria-hidden="true">
-        <span className="col-span-5 bg-[#005a9c]" />
-        <span className="col-span-3 bg-[#00a3e0]" />
-        <span className="col-span-2 bg-[#16a34a]" />
-        <span className="col-span-2 bg-[#e11d48]" />
+      <div className="grid h-[3px] w-full shrink-0 grid-cols-10" aria-hidden="true">
+        <span className="col-span-2 bg-[#E91C2D]" />
+        <span className="col-span-2 bg-[#FA9E00]" />
+        <span className="col-span-2 bg-[#8DC63F]" />
+        <span className="col-span-2 bg-[#008FC1]" />
+        <span className="col-span-2 bg-[#582D83]" />
       </div>
 
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--vp-border)] bg-[var(--vp-surface-alt)] px-4 py-3">
         <div className="flex min-w-0 items-center gap-2.5">
           {icon && <span className="shrink-0">{icon}</span>}
           <div className="min-w-0">
-            <h1 id={titleId} className="truncate text-sm font-bold text-[var(--vp-text)]">
+            <h1 id={titleId} className="truncate text-[15px] font-bold text-[var(--vp-text)]">
               {title}
             </h1>
-            {subtitle && <p className="truncate text-xs text-[var(--vp-muted)]">{subtitle}</p>}
+            {subtitle && <p className="truncate text-[13px] text-[var(--vp-muted)]">{subtitle}</p>}
           </div>
         </div>
 

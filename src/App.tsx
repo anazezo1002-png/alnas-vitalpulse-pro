@@ -21,7 +21,7 @@ import { PATIENT_PROFILES } from './engine/patientProfiles';
 import { generateRoomCode } from './sync/useRoomSync';
 import { useClinicalSession } from './hooks/useClinicalSession';
 import { useColorScheme } from './hooks/useColorScheme';
-import { AlNasEmblem } from './components/AlNasEmblem';
+import { AlNasLogoLockup } from './components/AlNasEmblem';
 import { AppRail } from './components/AppRail';
 import { MonitorView } from './components/MonitorView';
 import { ControllerView } from './components/ControllerView';
@@ -129,12 +129,13 @@ export const App: React.FC = () => {
 
   return (
     <div className="flex h-dvh w-dvw flex-col overflow-hidden bg-[var(--vp-ground)] text-[var(--vp-text)]">
-      {/* Flat 4-Segment Al Nas Institutional Spectrum Hairline */}
-      <div className="grid h-[3px] w-full shrink-0 grid-cols-12" aria-hidden="true">
-        <span className="col-span-5 bg-[#005a9c]" />
-        <span className="col-span-3 bg-[#00a3e0]" />
-        <span className="col-span-2 bg-[#16a34a]" />
-        <span className="col-span-2 bg-[#e11d48]" />
+      {/* Authentic 5-Color Al Nas Hospital Mosaic Spectrum Hairline */}
+      <div className="grid h-[3px] w-full shrink-0 grid-cols-10" aria-hidden="true">
+        <span className="col-span-2 bg-[#E91C2D]" />
+        <span className="col-span-2 bg-[#FA9E00]" />
+        <span className="col-span-2 bg-[#8DC63F]" />
+        <span className="col-span-2 bg-[#008FC1]" />
+        <span className="col-span-2 bg-[#582D83]" />
       </div>
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -164,27 +165,15 @@ export const App: React.FC = () => {
 
         {/* MAIN CONTENT COLUMN */}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          {/* CLEAN 3-ZONE INSTITUTIONAL STATION HEADER */}
-          <header className="flex min-h-[52px] shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--vp-border)] bg-[var(--vp-surface)] px-4 py-1.5">
-            {/* LEFT ZONE: Brand Identity + Patient Profile Selector */}
-            <div className="flex min-w-0 items-center gap-3">
-              <div className="flex items-center gap-2">
-                <span className="md:hidden">
-                  <AlNasEmblem size={28} pulsing={beatPulsing} />
-                </span>
-                <div className="min-w-0">
-                  <h1 className="truncate text-sm font-bold tracking-tight text-[var(--vp-text)]">
-                    Al Nas VitalPulse
-                    <span className="ml-2 hidden text-xs font-medium text-[var(--vp-muted)] xl:inline">
-                      Cardiac ICU &amp; PICU Simulator
-                    </span>
-                  </h1>
-                </div>
-              </div>
+          {/* INSTITUTIONAL AL NAS HOSPITAL STATION HEADER */}
+          <header className="flex min-h-[54px] shrink-0 flex-nowrap items-center justify-between gap-2 border-b border-[var(--vp-border)] bg-[var(--vp-surface)] px-3 py-1.5 sm:px-4">
+            {/* LEFT ZONE: Official Al Nas 6-Tile Logo Lockup + Patient Profile Selector */}
+            <div className="flex min-w-0 items-center gap-3.5">
+              <AlNasLogoLockup pulsing={beatPulsing} compact={true} hideEmblemOnDesktop />
 
-              <span className="hidden h-5 w-px bg-[var(--vp-border)] lg:inline-block" aria-hidden="true" />
+              <span className="hidden h-7 w-px bg-[var(--vp-border)] lg:inline-block" aria-hidden="true" />
 
-              {/* Patient Age Profile Switcher (Adult / Pediatric / Infant PICU) */}
+              {/* Patient Age Profile Switcher (Adult ICU / Pediatric 6y / Infant PICU 4m) */}
               <div
                 className="hidden items-center gap-1 lg:flex"
                 role="group"
@@ -193,22 +182,25 @@ export const App: React.FC = () => {
                 {(['adult', 'pediatric', 'infant'] as PatientProfileId[]).map((pid) => {
                   const p = PATIENT_PROFILES[pid];
                   const active = session.state.profile === pid;
+                  const isPicu = pid !== 'adult';
                   return (
                     <button
                       key={pid}
                       type="button"
                       onClick={() => session.selectProfile(pid)}
                       aria-pressed={active}
-                      className={`flex min-h-[32px] cursor-pointer items-center gap-1.5 border-b-2 px-2.5 text-xs font-bold transition ${
+                      className={`flex min-h-[36px] cursor-pointer items-center gap-1.5 border-b-2 px-3 text-[13px] font-bold transition ${
                         active
-                          ? 'border-[var(--alnas-cyan)] text-[var(--alnas-cyan-strong)]'
+                          ? isPicu
+                            ? 'border-[var(--alnas-purple)] bg-[var(--vp-picu-bg)] text-[var(--alnas-purple)]'
+                            : 'border-[var(--alnas-cyan)] bg-[var(--vp-active-bg)] text-[var(--alnas-cyan-strong)]'
                           : 'border-transparent text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
                       }`}
                     >
                       {pid === 'adult' ? (
-                        <User className="h-3.5 w-3.5" />
+                        <User className="h-4 w-4" />
                       ) : (
-                        <Baby className="h-3.5 w-3.5 text-[var(--alnas-cyan)]" />
+                        <Baby className="h-4 w-4" />
                       )}
                       <span>{p.labelEn}</span>
                     </button>
@@ -217,23 +209,22 @@ export const App: React.FC = () => {
               </div>
             </div>
 
-            {/* RIGHT ZONE: Day/Night Toggle + Audio + QR Sync */}
-            <div className="flex shrink-0 items-center gap-1.5">
-              {/* Morning Day Mode / Night ICU Mode Toggle */}
+            {/* RIGHT ZONE: Day/Night Toggle + Audio + Live Room QR Sync */}
+            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
               <button
                 type="button"
                 onClick={toggleColorScheme}
                 aria-label={scheme === 'dark' ? 'Switch to Morning Day Mode' : 'Switch to Night ICU Mode'}
-                className="flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-md border border-[var(--vp-border)] bg-[var(--vp-raised)] px-2.5 text-xs font-semibold text-[var(--vp-text)] transition hover:border-[var(--alnas-cyan)]"
+                className="flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-md border border-[var(--vp-border)] bg-[var(--vp-raised)] px-2.5 text-[13px] font-semibold text-[var(--vp-text)] transition hover:border-[var(--alnas-cyan)] sm:px-3"
               >
                 {scheme === 'dark' ? (
                   <>
-                    <Sun className="h-3.5 w-3.5 text-[var(--alnas-warm)]" />
+                    <Sun className="h-4 w-4 text-[var(--alnas-warm)]" />
                     <span className="hidden sm:inline">Day Mode</span>
                   </>
                 ) : (
                   <>
-                    <Moon className="h-3.5 w-3.5 text-[#005a9c]" />
+                    <Moon className="h-4 w-4 text-[var(--alnas-purple)]" />
                     <span className="hidden sm:inline">Night ICU</span>
                   </>
                 )}
@@ -243,23 +234,28 @@ export const App: React.FC = () => {
                 type="button"
                 onClick={session.toggleAudio}
                 aria-label={session.audioOn ? 'Mute monitor audio' : 'Enable monitor audio'}
-                className={`flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-md border px-2.5 text-xs font-semibold transition ${
+                className={`flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-md border px-2.5 text-[13px] font-semibold transition sm:px-3 ${
                   session.audioOn
                     ? 'border-[var(--alnas-emerald)]/60 bg-[var(--vp-ok-bg)] text-[var(--alnas-emerald)]'
                     : 'border-[var(--vp-border)] bg-[var(--vp-raised)] text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
                 }`}
               >
-                {session.audioOn ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+                {session.audioOn ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
                 <span className="hidden sm:inline">{session.audioOn ? 'Sound On' : 'Muted'}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setShowSyncPair(true)}
-                className="flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-md border border-[var(--alnas-cyan)]/50 bg-[var(--vp-active-bg)] px-2.5 text-xs font-bold text-[var(--alnas-cyan-strong)] hover:border-[var(--alnas-cyan)]"
+                className="flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-md border border-[var(--alnas-cyan)]/55 bg-[var(--vp-active-bg)] px-2.5 text-[13px] font-bold text-[var(--alnas-cyan-strong)] transition hover:border-[var(--alnas-cyan)] sm:px-3"
               >
-                <QrCode className="h-3.5 w-3.5" />
-                <span className="font-mono-num">{session.sync.roster.roomCode}</span>
+                <QrCode className="h-4 w-4" />
+                <span className="vp-num">{session.sync.roster.roomCode}</span>
+                {session.sync.roster.total > 1 && (
+                  <span className="vp-num rounded bg-[var(--vp-surface)] px-1.5 py-0.5 text-[11px] font-bold text-[var(--alnas-emerald)]">
+                    {session.sync.roster.total}
+                  </span>
+                )}
                 <span
                   className={`h-2 w-2 rounded-full ${
                     session.sync.status === 'connected' ? 'bg-[var(--alnas-emerald)]' : 'bg-[var(--alnas-warm)]'
@@ -279,19 +275,22 @@ export const App: React.FC = () => {
               {(['adult', 'pediatric', 'infant'] as PatientProfileId[]).map((pid) => {
                 const p = PATIENT_PROFILES[pid];
                 const active = session.state.profile === pid;
+                const isPicu = pid !== 'adult';
                 return (
                   <button
                     key={pid}
                     type="button"
                     onClick={() => session.selectProfile(pid)}
                     aria-pressed={active}
-                    className={`flex min-h-[32px] flex-1 cursor-pointer items-center justify-center gap-1 border-b-2 text-xs font-bold transition ${
+                    className={`flex min-h-[38px] flex-1 cursor-pointer items-center justify-center gap-1 border-b-2 text-[13px] font-bold transition ${
                       active
-                        ? 'border-[var(--alnas-cyan)] text-[var(--alnas-cyan-strong)]'
+                        ? isPicu
+                          ? 'border-[var(--alnas-purple)] text-[var(--alnas-purple)]'
+                          : 'border-[var(--alnas-cyan)] text-[var(--alnas-cyan-strong)]'
                         : 'border-transparent text-[var(--vp-muted)]'
                     }`}
                   >
-                    {pid === 'adult' ? <User className="h-3.5 w-3.5 shrink-0" /> : <Baby className="h-3.5 w-3.5 shrink-0" />}
+                    {pid === 'adult' ? <User className="h-4 w-4 shrink-0" /> : <Baby className="h-4 w-4 shrink-0" />}
                     <span className="sm:hidden">
                       {pid === 'adult' ? 'Adult' : pid === 'pediatric' ? 'Child' : 'Infant'}
                     </span>
@@ -301,34 +300,34 @@ export const App: React.FC = () => {
               })}
             </div>
 
-            {/* Mobile-only quick clinical module launchers (Vent, ABG, Log, OSCE) */}
-            <div className="flex shrink-0 items-center gap-1 border-l border-[var(--vp-border)] pl-1.5 md:hidden">
+            {/* Mobile-only clean unboxed quick clinical module launchers (zero icon-chips, >=38px tap targets) */}
+            <div className="flex shrink-0 items-center border-l border-[var(--vp-border)] pl-1 md:hidden">
               <button
                 type="button"
                 onClick={() => setShowVent(true)}
                 aria-label="ICU Ventilator"
                 title="ICU Ventilator"
-                className="flex min-h-[30px] min-w-[30px] cursor-pointer items-center justify-center rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] text-[var(--vp-text)]"
+                className="flex min-h-[38px] min-w-[36px] cursor-pointer items-center justify-center rounded text-[var(--vp-text)] transition hover:text-[var(--alnas-cyan-strong)]"
               >
-                <Wind className="h-3.5 w-3.5" />
+                <Wind className="h-[18px] w-[18px]" />
               </button>
               <button
                 type="button"
                 onClick={() => setShowLabs(true)}
                 aria-label="ABG & Stethoscope"
                 title="ABG & Stethoscope"
-                className="flex min-h-[30px] min-w-[30px] cursor-pointer items-center justify-center rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] text-[var(--vp-text)]"
+                className="flex min-h-[38px] min-w-[36px] cursor-pointer items-center justify-center rounded text-[var(--vp-text)] transition hover:text-[var(--alnas-cyan-strong)]"
               >
-                <FlaskConical className="h-3.5 w-3.5" />
+                <FlaskConical className="h-[18px] w-[18px]" />
               </button>
               <button
                 type="button"
                 onClick={() => setShowCodeLog(true)}
                 aria-label="CodeTrack Log"
                 title="CodeTrack Log"
-                className="flex min-h-[30px] min-w-[30px] cursor-pointer items-center justify-center rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] text-[var(--vp-text)]"
+                className="flex min-h-[38px] min-w-[36px] cursor-pointer items-center justify-center rounded text-[var(--vp-text)] transition hover:text-[var(--alnas-cyan-strong)]"
               >
-                <ClipboardList className="h-3.5 w-3.5" />
+                <ClipboardList className="h-[18px] w-[18px]" />
               </button>
               <button
                 type="button"
@@ -338,9 +337,9 @@ export const App: React.FC = () => {
                 }}
                 aria-label="Blind OSCE Quiz"
                 title="Blind OSCE Quiz"
-                className="flex min-h-[30px] min-w-[30px] cursor-pointer items-center justify-center rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] text-[var(--vp-text)]"
+                className="flex min-h-[38px] min-w-[36px] cursor-pointer items-center justify-center rounded text-[var(--vp-text)] transition hover:text-[var(--alnas-cyan-strong)]"
               >
-                <GraduationCap className="h-3.5 w-3.5" />
+                <GraduationCap className="h-[18px] w-[18px]" />
               </button>
             </div>
           </div>
@@ -391,6 +390,7 @@ export const App: React.FC = () => {
                     onApplyScenario={session.applyScenario}
                     onResetDefault={session.resetDefault}
                     syncStatus={session.sync.status}
+                    connectedDevices={session.sync.roster.total}
                     lastToast={session.lastToast}
                   />
                 </div>
@@ -442,6 +442,7 @@ export const App: React.FC = () => {
                   onApplyScenario={session.applyScenario}
                   onResetDefault={session.resetDefault}
                   syncStatus={session.sync.status}
+                  connectedDevices={session.sync.roster.total}
                   lastToast={session.lastToast}
                 />
               </div>

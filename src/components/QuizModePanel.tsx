@@ -55,14 +55,14 @@ export const QuizModePanel: React.FC<QuizModePanelProps> = ({
   return (
     <aside
       aria-label="Blind OSCE Arrhythmia Quiz"
-      className="fixed right-3 bottom-16 z-40 w-[calc(100%-1.5rem)] max-w-md rounded-lg border border-[var(--alnas-cyan)] bg-[var(--vp-surface)] p-4 shadow-2xl md:bottom-3"
+      className="vp-overlay-panel fixed right-3 bottom-16 z-40 w-[calc(100%-1.5rem)] max-w-md rounded-lg border border-[var(--alnas-cyan)] bg-[var(--vp-surface)] p-4 md:bottom-3"
     >
       <div className="mb-3 flex items-center justify-between">
         <div className="flex items-center gap-2">
           <GraduationCap className="h-5 w-5 text-[var(--alnas-cyan)]" />
           <div>
-            <h2 className="text-xs font-bold text-[var(--vp-text)]">Blind OSCE Arrhythmia Challenge</h2>
-            <p className="font-mono-num text-xs text-[var(--vp-muted)]">
+            <h2 className="text-[14px] font-bold text-[var(--vp-text)]">Blind OSCE Arrhythmia Challenge</h2>
+            <p className="vp-num text-[13px] text-[var(--vp-muted)]">
               Score: {score} / {attempts} · Read live monitor trace
             </p>
           </div>
@@ -71,7 +71,7 @@ export const QuizModePanel: React.FC<QuizModePanelProps> = ({
           type="button"
           onClick={onExitQuiz}
           aria-label="Exit OSCE quiz"
-          className="flex min-h-[34px] min-w-[34px] cursor-pointer items-center justify-center rounded-md border border-[var(--vp-border)] bg-[var(--vp-raised)] text-[var(--vp-text)]"
+          className="flex min-h-[36px] min-w-[36px] cursor-pointer items-center justify-center rounded-md border border-[var(--vp-border)] bg-[var(--vp-raised)] text-[var(--vp-text)]"
         >
           <X className="h-4 w-4" />
         </button>
@@ -95,7 +95,7 @@ export const QuizModePanel: React.FC<QuizModePanelProps> = ({
               key={id}
               type="button"
               onClick={() => handleSelect(id)}
-              className={`flex min-h-[42px] cursor-pointer items-center justify-between rounded-md border px-3 py-2 text-left text-xs font-semibold transition ${cls}`}
+              className={`flex min-h-[44px] cursor-pointer items-center justify-between rounded-md border px-3 py-2 text-left text-[13px] font-semibold transition ${cls}`}
             >
               <span>{item.name}</span>
               {selected && isCorrect && <CheckCircle2 className="h-4 w-4 text-[var(--alnas-emerald)]" />}
@@ -106,7 +106,7 @@ export const QuizModePanel: React.FC<QuizModePanelProps> = ({
       </div>
 
       {selected ? (
-        <div className="mt-3 space-y-2 rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] p-3 text-xs">
+        <div className="mt-3 space-y-2 rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] p-3 text-[13px]">
           <div className="font-bold text-[var(--alnas-cyan-strong)]">Key ECG Findings:</div>
           <ul className="list-disc pl-4 text-[var(--vp-text)]">
             {info.keyEcgFeatures.map((f) => (
@@ -119,18 +119,18 @@ export const QuizModePanel: React.FC<QuizModePanelProps> = ({
           <button
             type="button"
             onClick={loadNextQuestion}
-            className="flex min-h-[38px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-md bg-[#005a9c] text-xs font-bold text-white hover:bg-[#0077b6]"
+            className="flex min-h-[40px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-md bg-[#0076a3] text-[13px] font-bold text-white hover:bg-[#008fc1]"
           >
-            <RefreshCw className="h-3.5 w-3.5" /> Next Random Rhythm
+            <RefreshCw className="h-4 w-4" /> Next Random Rhythm
           </button>
         </div>
       ) : (
         <button
           type="button"
           onClick={loadNextQuestion}
-          className="mt-2.5 flex min-h-[36px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-md border border-[var(--vp-border)] bg-[var(--vp-raised)] text-xs font-semibold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"
+          className="mt-2.5 flex min-h-[38px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-md border border-[var(--vp-border)] bg-[var(--vp-raised)] text-[13px] font-semibold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"
         >
-          <RefreshCw className="h-3.5 w-3.5" /> Load Random Blind Rhythm
+          <RefreshCw className="h-4 w-4" /> Load Random Blind Rhythm
         </button>
       )}
     </aside>

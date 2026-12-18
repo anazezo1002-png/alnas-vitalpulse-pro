@@ -209,18 +209,18 @@ export const AllVitalsBar: React.FC<AllVitalsBarProps> = ({ state, transitionSec
               onClick={() => setSelectedKey(meta.key)}
               aria-pressed={isSelected}
               title={`Tap to tune or drag vertically to adjust ${meta.label}`}
-              className={`flex min-h-[48px] cursor-ns-resize select-none flex-col items-start justify-between rounded-md border px-2 py-1.5 text-left touch-none transition ${
+              className={`flex min-h-[54px] cursor-ns-resize select-none flex-col items-start justify-between rounded-md border px-2.5 py-1.5 text-left touch-none transition ${
                 isSelected
                   ? 'border-[var(--alnas-cyan)] bg-[var(--vp-active-bg)]'
                   : 'border-[var(--vp-border)] bg-[var(--vp-ground)] hover:border-[var(--alnas-cyan)]/50'
               }`}
             >
-              <span className="flex w-full items-center justify-between text-[11px] font-bold leading-none text-[var(--vp-muted)]">
+              <span className="flex w-full items-center justify-between text-[13px] font-bold leading-none text-[var(--vp-muted)]">
                 <span>{meta.shortLabel}</span>
                 <span aria-hidden="true" className="opacity-65">↕</span>
               </span>
               <span
-                className="font-mono-num mt-1 text-base leading-none font-extrabold"
+                className="vp-num mt-1 text-[17px] leading-none font-extrabold"
                 style={{ color: meta.colorVar }}
               >
                 {formatted}
@@ -234,10 +234,10 @@ export const AllVitalsBar: React.FC<AllVitalsBarProps> = ({ state, transitionSec
       <div className="rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] p-2.5">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
           <div className="flex min-w-0 items-baseline gap-1.5 whitespace-nowrap">
-            <span className="text-xs font-bold" style={{ color: activeMeta.colorVar }}>
+            <span className="text-[13px] font-bold" style={{ color: activeMeta.colorVar }}>
               {activeMeta.label}
             </span>
-            <span className="text-xs text-[var(--vp-muted)]">
+            <span className="text-[13px] text-[var(--vp-muted)]">
               ({activeMeta.min}–{activeMeta.max} {activeMeta.unit})
             </span>
           </div>
@@ -247,7 +247,7 @@ export const AllVitalsBar: React.FC<AllVitalsBarProps> = ({ state, transitionSec
               type="button"
               onClick={() => commitVital(activeMeta, activeValue - activeMeta.bigStep)}
               aria-label={`Decrease ${activeMeta.label} by ${activeMeta.bigStep}`}
-              className="min-h-[30px] cursor-pointer rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-1.5 text-xs font-bold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"
+              className="min-h-[32px] cursor-pointer rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2 text-[13px] font-bold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"
             >
               −{activeMeta.bigStep}
             </button>
@@ -255,7 +255,7 @@ export const AllVitalsBar: React.FC<AllVitalsBarProps> = ({ state, transitionSec
               type="button"
               onClick={() => commitVital(activeMeta, activeValue - activeMeta.step)}
               aria-label={`Decrease ${activeMeta.label} by ${activeMeta.step}`}
-              className="min-h-[30px] cursor-pointer rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2 text-xs font-bold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"
+              className="min-h-[32px] cursor-pointer rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2 text-[13px] font-bold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"
             >
               −
             </button>
@@ -268,13 +268,13 @@ export const AllVitalsBar: React.FC<AllVitalsBarProps> = ({ state, transitionSec
               value={activeValue}
               onChange={(e) => commitVital(activeMeta, Number(e.target.value))}
               style={{ color: activeMeta.colorVar }}
-              className="font-mono-num min-h-[30px] w-16 rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-1.5 text-center text-sm font-bold"
+              className="vp-num min-h-[32px] w-16 rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-1.5 text-center text-sm font-bold"
             />
             <button
               type="button"
               onClick={() => commitVital(activeMeta, activeValue + activeMeta.step)}
               aria-label={`Increase ${activeMeta.label} by ${activeMeta.step}`}
-              className="min-h-[30px] cursor-pointer rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2 text-xs font-bold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"
+              className="min-h-[32px] cursor-pointer rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2 text-[13px] font-bold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"
             >
               +
             </button>
@@ -282,7 +282,7 @@ export const AllVitalsBar: React.FC<AllVitalsBarProps> = ({ state, transitionSec
               type="button"
               onClick={() => commitVital(activeMeta, activeValue + activeMeta.bigStep)}
               aria-label={`Increase ${activeMeta.label} by ${activeMeta.bigStep}`}
-              className="min-h-[30px] cursor-pointer rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-1.5 text-xs font-bold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"
+              className="min-h-[32px] cursor-pointer rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2 text-[13px] font-bold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"
             >
               +{activeMeta.bigStep}
             </button>
@@ -306,7 +306,7 @@ export const AllVitalsBar: React.FC<AllVitalsBarProps> = ({ state, transitionSec
               key={qv}
               type="button"
               onClick={() => commitVital(activeMeta, qv)}
-              className={`font-mono-num min-h-[26px] cursor-pointer rounded border px-2 text-xs font-semibold transition ${
+              className={`vp-num min-h-[30px] cursor-pointer rounded border px-2.5 text-[13px] font-semibold transition ${
                 Math.abs(activeValue - qv) < activeMeta.step * 0.6
                   ? 'border-[var(--alnas-cyan)] bg-[var(--vp-active-bg)] text-[var(--alnas-cyan-strong)]'
                   : 'border-[var(--vp-border)] bg-[var(--vp-surface)] text-[var(--vp-muted)] hover:text-[var(--vp-text)]'

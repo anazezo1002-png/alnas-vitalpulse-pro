@@ -200,24 +200,24 @@ export const VentilatorPanel: React.FC<VentilatorPanelProps> = ({
           {/* Hairline-divided KPI readout strip */}
           <div className="grid grid-cols-2 divide-x divide-y divide-[var(--vp-border)] overflow-hidden rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)]">
             <div className="p-3">
-              <div className="text-xs font-semibold text-[var(--vp-etco2)]">Peak (PIP)</div>
-              <div className="font-mono-num mt-0.5 text-2xl font-bold text-[var(--vp-text)]">{tel.pip}</div>
-              <div className="text-xs text-[var(--vp-muted)]">cmH₂O</div>
+              <div className="text-[13px] font-semibold text-[var(--vp-etco2)]">Peak (PIP)</div>
+              <div className="vp-num mt-0.5 text-2xl font-bold text-[var(--vp-text)]">{tel.pip}</div>
+              <div className="text-[12px] text-[var(--vp-muted)]">cmH₂O</div>
             </div>
             <div className="p-3">
-              <div className="text-xs font-semibold text-[var(--alnas-warm)]">Plateau (Pplat)</div>
-              <div className="font-mono-num mt-0.5 text-2xl font-bold text-[var(--vp-text)]">{tel.pplat}</div>
-              <div className="text-xs text-[var(--vp-muted)]">Goal &lt; 30 cmH₂O</div>
+              <div className="text-[13px] font-semibold text-[var(--alnas-warm)]">Plateau (Pplat)</div>
+              <div className="vp-num mt-0.5 text-2xl font-bold text-[var(--vp-text)]">{tel.pplat}</div>
+              <div className="text-[12px] text-[var(--vp-muted)]">Goal &lt; 30 cmH₂O</div>
             </div>
             <div className="p-3">
-              <div className="text-xs font-semibold text-[var(--vp-spo2)]">Total PEEP</div>
-              <div className="font-mono-num mt-0.5 text-2xl font-bold text-[var(--vp-text)]">{tel.peepTotal}</div>
-              <div className="text-xs text-[var(--vp-muted)]">Auto-PEEP +{tel.autoPeep}</div>
+              <div className="text-[13px] font-semibold text-[var(--vp-spo2)]">Total PEEP</div>
+              <div className="vp-num mt-0.5 text-2xl font-bold text-[var(--vp-text)]">{tel.peepTotal}</div>
+              <div className="text-[12px] text-[var(--vp-muted)]">Auto-PEEP +{tel.autoPeep}</div>
             </div>
             <div className="p-3">
-              <div className="text-xs font-semibold text-[var(--vp-ecg)]">Minute Vent</div>
-              <div className="font-mono-num mt-0.5 text-2xl font-bold text-[var(--vp-text)]">{tel.minuteVentL}</div>
-              <div className="text-xs text-[var(--vp-muted)]">
+              <div className="text-[13px] font-semibold text-[var(--vp-ecg)]">Minute Vent</div>
+              <div className="vp-num mt-0.5 text-2xl font-bold text-[var(--vp-text)]">{tel.minuteVentL}</div>
+              <div className="text-[12px] text-[var(--vp-muted)]">
                 L/min · C={tel.compliance} R={tel.resistance}
               </div>
             </div>
@@ -242,11 +242,11 @@ export const VentilatorPanel: React.FC<VentilatorPanelProps> = ({
               ))}
             </div>
 
-            <div className="mt-3 space-y-3 text-xs">
+            <div className="mt-3 space-y-3 text-[13px]">
               <div>
                 <div className="flex justify-between">
                   <span className="text-[var(--vp-muted)]">Tidal Volume (Vt)</span>
-                  <strong className="font-mono-num text-[var(--vp-ecg)]">{vent.vtMl} mL</strong>
+                  <strong className="vp-num text-[var(--vp-ecg)]">{vent.vtMl} mL</strong>
                 </div>
                 <input
                   type="range"
@@ -261,7 +261,7 @@ export const VentilatorPanel: React.FC<VentilatorPanelProps> = ({
               <div>
                 <div className="flex justify-between">
                   <span className="text-[var(--vp-muted)]">Set Rate (RR)</span>
-                  <strong className="font-mono-num text-[var(--vp-spo2)]">{vent.rrSet} /min</strong>
+                  <strong className="vp-num text-[var(--vp-spo2)]">{vent.rrSet} /min</strong>
                 </div>
                 <input
                   type="range"
@@ -276,7 +276,7 @@ export const VentilatorPanel: React.FC<VentilatorPanelProps> = ({
               <div>
                 <div className="flex justify-between">
                   <span className="text-[var(--vp-muted)]">PEEP</span>
-                  <strong className="font-mono-num text-[var(--vp-etco2)]">{vent.peep} cmH₂O</strong>
+                  <strong className="vp-num text-[var(--vp-etco2)]">{vent.peep} cmH₂O</strong>
                 </div>
                 <input
                   type="range"
@@ -291,7 +291,7 @@ export const VentilatorPanel: React.FC<VentilatorPanelProps> = ({
               <div>
                 <div className="flex justify-between">
                   <span className="text-[var(--vp-muted)]">FiO₂</span>
-                  <strong className="font-mono-num text-[var(--vp-text)]">{vent.fio2}%</strong>
+                  <strong className="vp-num text-[var(--vp-text)]">{vent.fio2}%</strong>
                 </div>
                 <input
                   type="range"

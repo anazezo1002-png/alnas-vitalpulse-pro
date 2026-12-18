@@ -1,44 +1,40 @@
-# Al Nas VitalPulse Pro — Design System (`DESIGN.md`)
+# Al Nas VitalPulse Pro — Institutional Design System (`DESIGN.md`)
 
-> Clinical telemetry & medical simulation design system inspired by **Al Nas Hospital (مستشفى الناس · 16441)** — Egypt's charitable pediatric & adult cardiovascular medical city — engineered with the **Data Terminal** high-density monitoring aesthetic, WCAG 2.2 AA contrast discipline, and native modern web primitives.
+> Clinical ICU & Pediatric Cardiology (PICU) telemetry design system built natively for **Al Nas Hospital (مستشفى الناس · 16441)** — using the hospital's authentic 6-tile brand mark (`A L ♥ / N A S`) and official color architecture (`alnas-hospital.com`), paired with WCAG 2.2 AA accessibility and Modern Web Guidance primitives.
 
-## 1. Visual Identity & Brand Palette (Al Nas Hospital Inspired)
+## 1. Official Al Nas Hospital Visual Identity
 
-| Token | Value | Clinical / Brand Role |
-| :--- | :--- | :--- |
-| `--alnas-blue` | `#005A9C` | Al Nas institutional deep medical blue (trust, clinical excellence) |
-| `--alnas-cyan` | `#00A3E0` | Primary active selection rule (2px accent line), interactive focus ring |
-| `--alnas-teal` | `#0891B2` | Secondary clinical teal accent & interactive rail highlights |
-| `--alnas-emerald` | `#16A34A` | Healing, stability, ROSC / capture confirmation |
-| `--alnas-heart` | `#E11D48` | Al Nas living heart emblem, critical crisis alarm, shock delivery |
-| `--alnas-warm` | `#F59E0B` | Medium alarm, SYNC R-wave markers, pediatric compassion accent |
+### 6-Tile Mosaic Logo (`AlNasEmblem` & `AlNasLogoLockup`)
+- **Row 1:** `A` (`#E91C2D` Humanitarian Red) · `L` (`#FA9E00` Warm Amber) · `♥` (`#8DC63F` Life Green, pulses subtly on every live cardiac R-peak)
+- **Row 2:** `N` (`#8DC63F` Life Green) · `A` (`#008FC1` Clinical Cerulean) · `S` (`#582D83` Royal Purple)
+- Rendered in pure vector SVG (`src/components/AlNasEmblem.tsx` + `public/icon.svg`) and stamped directly onto the diagnostic **12-Lead ECG** hospital chart printout.
 
-### Dark Telemetry Surface Scale (Flat, Crisp 1px Structural Separation)
-- `--vp-ground`: `#080B11` (app canvas)
-- `--vp-surface`: `#0D121B` (monitor & controller panels)
-- `--vp-raised`: `#131B29` (interactive controls & elevated sheets)
-- `--vp-border`: `#1E2A3D` (1px hairline structural rules — no glowing boxes)
-- `--vp-text`: `#F1F5F9` (primary ink, >15:1 contrast)
-- `--vp-muted`: `#9BA8BC` (secondary ink, ≥6.8:1 contrast on `#0D121B` — exceeds WCAG AA 4.5:1)
+### Brand & Adaptive Day / Night Token Architecture
+| Token | Morning Day Mode (Ward / Hall) | Night ICU Mode (Al Nas Navy) | Role |
+| :--- | :--- | :--- | :--- |
+| `--vp-ground` | `#EEF4F8` | `#020D19` (Official Al Nas Navy) | Application canvas |
+| `--vp-surface` | `#FFFFFF` | `#071626` | Monitor & controller panels |
+| `--vp-surface-alt` | `#F6F9FC` | `#04101D` | Header bars, rail, telemetry strips |
+| `--vp-border` | `#C8D7E6` | `#1C3550` | Crisp 1px flat structural dividers |
+| `--vp-text` | `#020D19` | `#F4F8FC` | Primary ink (>15:1 contrast) |
+| `--vp-muted` | `#3F576F` | `#9CB3C9` | Secondary labels (>= 6.5:1 contrast) |
+| `--alnas-cyan` | `#0076A3` | `#18A8DC` | Active selection & focus ring |
+| `--alnas-purple` | `#582D83` | `#B794F6` | Pediatric / Infant PICU identity accent |
+| `--alnas-emerald` | `#157A37` | `#22C55E` | Connected / ROSC / capture state |
+| `--alnas-heart` | `#C91423` | `#F43F5E` | Critical alarms & shock delivery |
+| `--alnas-warm` | `#9A5300` | `#FA9E00` | Caution alerts & SYNC R-wave markers |
 
-### IEC Clinical Telemetry Data Hues (Strictly Reserved for Live Physiological Signals)
-- **ECG / HR:** `#00F07A`
-- **SpO₂ / Pleth:** `#1AD8FF`
-- **ABP / NIBP:** `#FF4D63`
-- **EtCO₂:** `#FACC15`
-- **Resp:** `#E2E8F0`
-- **Temp:** `#F59E0B`
-- **CVP:** `#38BDF8`
+### Oscilloscope & IEC Clinical Signal Hues
+- `.vp-oscilloscope`: Always surgical dark `#020A13` (`color-scheme: only dark`) in both Morning Day Mode and Night ICU Mode so ECG, Pleth, ABP, EtCO₂, and Resp traces stay razor legible under any lighting.
+- **Signals:** ECG `#00F07A` / `#04723E` · SpO₂ `#1AD8FF` / `#006894` · ABP `#FF5468` / `#B91224` · EtCO₂ `#FACC15` / `#8F5200` · Temp `#FA9E00` / `#9A5300`.
 
-## 2. Typography
-- **English UI:** `Figtree`, `Public Sans`, system-ui, sans-serif
-- **Arabic UI (`dir="rtl"`):** `IBM Plex Sans Arabic`, `Cairo`, sans-serif
-- **Clinical Numerics & Telemetry:** `JetBrains Mono` with `font-variant-numeric: tabular-nums`
-- **Scale:** Display numerics `clamp(1.75rem, 1.35rem + 1.4vw, 2.75rem)`, Page `h1` `16–18px` bold, Body `13–14px`, Micro telemetry scale `11–12px` (zero text under `11px` for interactive labels).
+## 2. Typography & Readability Scale
+- **Primary UI:** `Public Sans`, system-ui, sans-serif (base `14px`).
+- **Tabular Telemetry Measurements (`.vp-num`):** `JetBrains Mono` with `font-variant-numeric: tabular-nums` strictly for live medical numbers, times, room codes, and oscilloscope scales.
+- **Scale Discipline:** Primary navigation, tabs, buttons, rhythm names, and clinical labels read at **`13px–14px`**; `11–12px` is reserved strictly for secondary units, normal reference ranges, and axis ticks. Display vital numerics use accessible `clamp()` ratios (`max <= 2.5 × min`) so 200% browser zoom remains lossless (WCAG 1.4.4).
 
-## 3. Signature Architectural Moves
-1. **Al Nas Living Heart & Caring Hands SVG Emblem:** Custom geometric emblem combining two sheltering hands forming a heart with an embedded QRS pulse line that pulses gently on every mechanical beat.
-2. **Icon Rail Shell (56px desktop → 5-item bottom bar on mobile 375px):** Maximizes bedside waveform area while providing 1-click access to Studio, Bedside Monitor, Mobile Remote, 12-Lead, Ventilator, ABG/Stethoscope, CodeTrack, OSCE Quiz, Bilingual AR/EN, and QR Pairing.
-3. **2px Edge Selection Line (Data Terminal Move):** Active rail items and controller tabs use a clean 2px `--alnas-cyan` edge indicator instead of cluttered neon pill badges.
-4. **Native `<dialog>` Modals (`closedby="any"` + Safari fallback):** Browser-managed focus trapping, `Esc` dismissal, top-layer rendering, and `overscroll-behavior: contain` backdrop scroll protection.
-5. **Pediatric Cardiology / PALS First-Class Support:** Adult (70 kg), Pediatric Child (20 kg), and Infant PICU (6 kg) profiles with automatic weight-based Defib J/kg & drug dosing honoring Al Nas Hospital's pediatric heart mission.
+## 3. Accessibility & Modern Web Standards
+- Native `<dialog>` (`showModal()`, `closedby="any"` + Safari pointer fallback, `overscroll-behavior: contain`).
+- `color-scheme: light dark` + CSS `light-dark()` + `@media (forced-colors: active)` + `@media (prefers-contrast: more)` + `@media (prefers-reduced-motion: reduce)`.
+- Never color-only status: IEC alarm banners and connection indicators pair explicit iconography + labels with color.
+- Touch targets >= 40–44px on mobile navigation and clinical controls, zero horizontal overflow at `390px`, `768px`, and `1440px`.

@@ -125,10 +125,10 @@ export const SyncPairModal: React.FC<SyncPairModalProps> = ({
           )}
 
           <div className="mt-3 text-center">
-            <div className="font-mono-num text-base font-extrabold text-[var(--alnas-cyan-strong)]">
+            <div className="vp-num text-base font-extrabold text-[var(--alnas-cyan-strong)]">
               ROOM {roomCode}
             </div>
-            <div className="mt-0.5 text-xs text-[var(--vp-muted)]">
+            <div className="mt-0.5 text-[13px] text-[var(--vp-muted)]">
               {targetRole === 'controller'
                 ? 'Opens Mobile Instructor Remote'
                 : 'Opens Fullscreen Bedside Monitor (1-to-Many)'}
@@ -137,7 +137,7 @@ export const SyncPairModal: React.FC<SyncPairModalProps> = ({
         </div>
 
         <div className="space-y-3 sm:col-span-7">
-          <div className="flex items-center justify-between rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] px-3 py-2.5 text-xs">
+          <div className="flex items-center justify-between rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] px-3 py-2.5 text-[13px]">
             <div className="flex items-center gap-2">
               <Wifi
                 className={`h-4 w-4 ${
@@ -154,7 +154,7 @@ export const SyncPairModal: React.FC<SyncPairModalProps> = ({
                   : 'Local Multi-Tab Sync'}
               </span>
             </div>
-            <div className="font-mono-num flex items-center gap-1.5 text-xs text-[var(--alnas-cyan-strong)]">
+            <div className="vp-num flex items-center gap-1.5 text-[13px] text-[var(--alnas-cyan-strong)]">
               <Users className="h-3.5 w-3.5" />
               <span>{roster.total} device(s)</span>
               <span className="text-[var(--vp-muted)]">
@@ -164,8 +164,8 @@ export const SyncPairModal: React.FC<SyncPairModalProps> = ({
           </div>
 
           <div className="space-y-2 rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] p-3">
-            <label htmlFor="vp-pair-url" className="block text-xs font-semibold text-[var(--vp-muted)]">
-              Direct Pairing URL (Same Wi-Fi or Phone Hotspot)
+            <label htmlFor="vp-pair-url" className="block text-[13px] font-semibold text-[var(--vp-muted)]">
+              Direct Pairing URL ({isPrivateHost ? 'Same Wi-Fi or Phone Hotspot' : 'Any Phone / Tablet Worldwide'})
             </label>
             <div className="flex gap-1.5">
               <input
@@ -173,13 +173,13 @@ export const SyncPairModal: React.FC<SyncPairModalProps> = ({
                 type="text"
                 readOnly
                 value={pairUrl}
-                className="font-mono-num flex-1 rounded-md border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2.5 py-2 text-xs text-[var(--alnas-cyan-strong)]"
+                className="vp-num flex-1 rounded-md border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2.5 py-2 text-[13px] text-[var(--alnas-cyan-strong)]"
               />
               <button
                 type="button"
                 onClick={copyLink}
                 aria-label="Copy pairing URL"
-                className="flex min-h-[36px] min-w-[38px] cursor-pointer items-center justify-center rounded-md border border-[var(--vp-border)] bg-[var(--vp-raised)] text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"
+                className="flex min-h-[38px] min-w-[40px] cursor-pointer items-center justify-center rounded-md border border-[var(--vp-border)] bg-[var(--vp-raised)] text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"
               >
                 {copied ? <Check className="h-4 w-4 text-[var(--alnas-emerald)]" /> : <Copy className="h-4 w-4" />}
               </button>
@@ -189,7 +189,7 @@ export const SyncPairModal: React.FC<SyncPairModalProps> = ({
                 href={`?mode=monitor&room=${roomCode}`}
                 target="_blank"
                 rel="noreferrer"
-                className="flex min-h-[36px] items-center justify-center rounded-md border border-[var(--vp-border)] bg-[var(--vp-surface)] text-xs font-semibold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"
+                className="flex min-h-[38px] items-center justify-center rounded-md border border-[var(--vp-border)] bg-[var(--vp-surface)] text-[13px] font-semibold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"
               >
                 Open Monitor Tab ↗
               </a>
@@ -197,7 +197,7 @@ export const SyncPairModal: React.FC<SyncPairModalProps> = ({
                 href={`?mode=controller&room=${roomCode}`}
                 target="_blank"
                 rel="noreferrer"
-                className="flex min-h-[36px] items-center justify-center rounded-md border border-[var(--vp-border)] bg-[var(--vp-surface)] text-xs font-semibold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"
+                className="flex min-h-[38px] items-center justify-center rounded-md border border-[var(--vp-border)] bg-[var(--vp-surface)] text-[13px] font-semibold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"
               >
                 Open Remote Tab ↗
               </a>
@@ -205,7 +205,7 @@ export const SyncPairModal: React.FC<SyncPairModalProps> = ({
           </div>
 
           <div className="rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] p-3">
-            <label htmlFor="vp-room-code" className="mb-1.5 block text-xs font-semibold text-[var(--vp-muted)]">
+            <label htmlFor="vp-room-code" className="mb-1.5 block text-[13px] font-semibold text-[var(--vp-muted)]">
               Switch or Join Room Code
             </label>
             <div className="flex gap-2">
@@ -220,7 +220,7 @@ export const SyncPairModal: React.FC<SyncPairModalProps> = ({
                     onChangeRoomCode(sanitizeRoom(joinInput));
                   }
                 }}
-                className="font-mono-num flex-1 rounded-md border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2.5 py-1.5 text-sm font-bold text-[var(--vp-text)] uppercase"
+                className="vp-num flex-1 rounded-md border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2.5 py-1.5 text-sm font-bold text-[var(--vp-text)] uppercase"
               />
               <button
                 type="button"
@@ -228,14 +228,14 @@ export const SyncPairModal: React.FC<SyncPairModalProps> = ({
                   const clean = sanitizeRoom(joinInput);
                   if (clean) onChangeRoomCode(clean);
                 }}
-                className="min-h-[36px] cursor-pointer rounded-md bg-[#005a9c] px-4 text-xs font-bold text-white hover:bg-[#0077b6]"
+                className="min-h-[38px] cursor-pointer rounded-md bg-[#0076a3] px-4 text-[13px] font-bold text-white hover:bg-[#008fc1]"
               >
                 Join Room
               </button>
             </div>
           </div>
 
-          <div className="rounded-md border border-[var(--alnas-cyan)]/40 bg-[var(--vp-active-bg)] p-3 text-xs leading-relaxed text-[var(--vp-text)]">
+          <div className="rounded-md border border-[var(--alnas-cyan)]/40 bg-[var(--vp-active-bg)] p-3 text-[13px] leading-relaxed text-[var(--vp-text)]">
             <div className="mb-1 flex items-center gap-1.5 font-bold text-[var(--alnas-cyan-strong)]">
               <Info className="h-4 w-4 shrink-0" />
               {isPrivateHost
@@ -248,7 +248,7 @@ export const SyncPairModal: React.FC<SyncPairModalProps> = ({
                   Connect both devices to the same Wi-Fi or your phone&apos;s{' '}
                   <strong className="text-[var(--vp-text)]">Personal Hotspot</strong> (zero mobile data required,
                   supports Android, iPhone, and up to 50 student monitors). Active LAN IP:{' '}
-                  <code className="font-mono-num text-[var(--alnas-cyan-strong)]">
+                  <code className="vp-num text-[var(--alnas-cyan-strong)]">
                     {networkInfo?.primaryIp || 'localhost'}
                   </code>
                   .
@@ -256,9 +256,9 @@ export const SyncPairModal: React.FC<SyncPairModalProps> = ({
               ) : (
                 <>
                   Each instructor gets an isolated 4-character room code (currently{' '}
-                  <code className="font-mono-num text-[var(--alnas-cyan-strong)]">{roomCode}</code>). Multiple doctors
+                  <code className="vp-num text-[var(--alnas-cyan-strong)]">{roomCode}</code>). Multiple doctors
                   and up to 50 student monitors can run simultaneously on{' '}
-                  <code className="font-mono-num text-[var(--alnas-cyan-strong)]">{hostname}</code> with zero
+                  <code className="vp-num text-[var(--alnas-cyan-strong)]">{hostname}</code> with zero
                   interference.
                 </>
               )}

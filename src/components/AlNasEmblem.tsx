@@ -1,12 +1,14 @@
 /**
- * Authored SVG Emblem inspired by Al Nas Hospital (16441):
- * Sheltering human hands (Deep Medical Blue & Clinical Cyan) embracing a living heart (Crimson)
- * above a healing emerald foundation, integrated with a live QRS pulse waveform.
- * Adapts background cleanly to Day & Night modes via semantic CSS tokens.
+ * Official Al Nas Hospital (مستشفى الناس · 16441) 6-Tile Mosaic Emblem & Institutional Lockup.
+ * Faithfully reproduces the hospital's iconic 3x2 rounded tile mark:
+ *   Row 1: A (#E91C2D Red) · L (#FA9E00 Amber) · ♥ (#8DC63F Lime Green, live beat pulse)
+ *   Row 2: N (#8DC63F Lime Green) · A (#008FC1 Cerulean) · S (#582D83 Royal Purple)
+ * Pure zero-latency vector SVG — razor sharp at any DPI and adaptive across Day & Night modes.
  */
 import React from 'react';
 
 interface AlNasEmblemProps {
+  /** Height in pixels (width scales at authentic 3:2 proportion). */
   size?: number;
   pulsing?: boolean;
   className?: string;
@@ -17,51 +19,118 @@ export const AlNasEmblem: React.FC<AlNasEmblemProps> = ({
   pulsing = false,
   className = '',
 }) => {
+  const width = Math.round(size * 1.48);
   return (
     <svg
-      width={size}
+      width={width}
       height={size}
-      viewBox="0 0 64 64"
+      viewBox="0 0 96 64"
       fill="none"
-      aria-hidden="true"
-      className={`shrink-0 transition-transform duration-100 ${pulsing ? 'scale-105' : 'scale-100'} ${className}`}
+      role="img"
+      aria-label="Al Nas Hospital Emblem"
+      className={`shrink-0 ${className}`}
     >
-      <rect
-        width="64"
-        height="64"
-        rx="14"
-        fill="var(--vp-surface)"
-        stroke="var(--vp-border)"
-        strokeWidth="2.5"
-      />
-      {/* Left sheltering humanity hand arc (Al Nas Deep Medical Blue) */}
+      {/* Row 1, Col 1: A — Al Nas Humanitarian Red (#E91C2D) */}
+      <rect x="0.5" y="0.5" width="30.5" height="30.5" rx="6" fill="#E91C2D" />
       <path
-        d="M11 31C10 43.2 19.5 52.2 31 54.4C23.8 49.4 19.8 42.2 19.8 33C19.8 25.8 23 19.8 28 15.8C17.6 16.8 11.7 23.4 11 31Z"
-        fill="#005A9C"
-      />
-      {/* Right sheltering humanity hand arc (Al Nas Clinical Cyan) */}
-      <path
-        d="M53 31C54 43.2 44.5 52.2 33 54.4C40.2 49.4 44.2 42.2 44.2 33C44.2 25.8 41 19.8 36 15.8C46.4 16.8 52.3 23.4 53 31Z"
-        fill="#00A3E0"
-      />
-      {/* Healing emerald foundation ribbon */}
-      <path
-        d="M21.5 52.6C24.8 54.6 28.4 55.8 32 56C35.6 55.8 39.2 54.6 42.5 52.6C38.8 52.2 35.4 51.3 32 49.8C28.6 51.3 25.2 52.2 21.5 52.6Z"
-        fill="#16A34A"
-      />
-      {/* Central living heart (Al Nas Humanitarian Heart Crimson) */}
-      <path
-        d="M32 45.6C32 45.6 19.5 37.6 19.5 27.2C19.5 22.8 22.8 19.4 26.8 19.4C29.4 19.4 31.1 20.9 32 22.6C32.9 20.9 34.6 19.4 37.2 19.4C41.2 19.4 44.5 22.8 44.5 27.2C44.5 37.6 32 45.6 32 45.6Z"
-        fill="#E11D48"
-      />
-      {/* Crisp embedded QRS pulse line */}
-      <path
-        d="M21 30H26.2L28.5 24.4L31.4 36.2L34.4 26.2L36.5 30H43"
+        d="M15.75 7.4L9.3 24.1M15.75 7.4L22.2 24.1M11.45 18.7H20.05"
         stroke="#FFFFFF"
-        strokeWidth="2.4"
+        strokeWidth="3.1"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+
+      {/* Row 1, Col 2: L — Al Nas Warm Amber (#FA9E00) */}
+      <rect x="32.75" y="0.5" width="30.5" height="30.5" rx="6" fill="#FA9E00" />
+      <path
+        d="M42.8 7.6V23.9H54.2"
+        stroke="#FFFFFF"
+        strokeWidth="3.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+
+      {/* Row 1, Col 3: Living Heart — Al Nas Life Green (#8DC63F), pulses subtly on live cardiac R-peak */}
+      <rect x="65" y="0.5" width="30.5" height="30.5" rx="6" fill="#8DC63F" />
+      <g
+        style={{
+          transformOrigin: '80.25px 15.75px',
+          transform: pulsing ? 'scale(1.13)' : 'scale(1)',
+          transition: 'transform 110ms cubic-bezier(0.22, 1, 0.36, 1)',
+        }}
+      >
+        <path
+          d="M80.25 24.2C80.25 24.2 71.1 18.4 71.1 12.6C71.1 9.5 73.4 7.3 76.2 7.3C78 7.3 79.4 8.3 80.25 9.8C81.1 8.3 82.5 7.3 84.3 7.3C87.1 7.3 89.4 9.5 89.4 12.6C89.4 18.4 80.25 24.2 80.25 24.2Z"
+          fill="#FFFFFF"
+        />
+      </g>
+
+      {/* Row 2, Col 1: N — Al Nas Life Green (#8DC63F) */}
+      <rect x="0.5" y="33" width="30.5" height="30.5" rx="6" fill="#8DC63F" />
+      <path
+        d="M10.1 56.4V40.1L21.4 56.4V40.1"
+        stroke="#FFFFFF"
+        strokeWidth="3.1"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+
+      {/* Row 2, Col 2: A — Al Nas Clinical Cerulean (#008FC1) */}
+      <rect x="32.75" y="33" width="30.5" height="30.5" rx="6" fill="#008FC1" />
+      <path
+        d="M48 39.9L41.55 56.6M48 39.9L54.45 56.6M43.7 51.2H52.3"
+        stroke="#FFFFFF"
+        strokeWidth="3.1"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+
+      {/* Row 2, Col 3: S — Al Nas Royal Purple (#582D83) */}
+      <rect x="65" y="33" width="30.5" height="30.5" rx="6" fill="#582D83" />
+      <path
+        d="M85.2 42.7C84.1 40.9 82.3 39.9 79.9 39.9C76.7 39.9 74.6 41.5 74.6 43.9C74.6 46.6 77.4 47.4 80.5 48.3C83.7 49.3 85.9 50.5 85.9 53.1C85.9 55.6 83.6 57.1 80 57.1C77.2 57.1 75.2 56.1 73.9 54.2"
+        stroke="#FFFFFF"
+        strokeWidth="3.1"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
     </svg>
+  );
+};
+
+interface AlNasLogoLockupProps {
+  pulsing?: boolean;
+  compact?: boolean;
+  /** Hide emblem on md+ when AppRail already displays the hospital mosaic mark at top-left. */
+  hideEmblemOnDesktop?: boolean;
+}
+
+export const AlNasLogoLockup: React.FC<AlNasLogoLockupProps> = ({
+  pulsing = false,
+  compact = false,
+  hideEmblemOnDesktop = false,
+}) => {
+  return (
+    <div className="flex min-w-0 items-center gap-2.5">
+      <AlNasEmblem
+        size={compact ? 26 : 32}
+        pulsing={pulsing}
+        className={hideEmblemOnDesktop ? 'md:hidden' : ''}
+      />
+      <div className="min-w-0 leading-tight">
+        <div className="flex items-center gap-2">
+          <h1 className="truncate text-[15px] font-extrabold tracking-tight text-[var(--vp-text)] sm:text-base">
+            Al Nas Hospital
+          </h1>
+          <span className="vp-num hidden rounded border border-[var(--vp-border)] bg-[var(--vp-raised)] px-1.5 py-0.5 text-[12px] font-bold text-[var(--alnas-cyan-strong)] sm:inline">
+            16441
+          </span>
+        </div>
+        <div className="truncate text-[13px] font-medium text-[var(--vp-muted)]">
+          <span className="sm:hidden">VitalPulse Pro</span>
+          <span className="hidden sm:inline">VitalPulse Pro · Cardiac ICU &amp; PICU</span>
+        </div>
+      </div>
+    </div>
   );
 };

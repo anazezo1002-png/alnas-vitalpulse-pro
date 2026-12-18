@@ -4,8 +4,8 @@
   "description": "Real-time dual-device ICU & PICU patient monitor, 32-arrhythmia synthesizer, defibrillator, pharmacology & ventilator simulator.",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#080b11",
-  "theme_color": "#005a9c",
+  "background_color": "#020D19",
+  "theme_color": "#008FC1",
   "orientation": "any",
   "icons": [
     {

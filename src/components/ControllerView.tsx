@@ -73,6 +73,7 @@ interface ControllerViewProps {
   onApplyScenario: (scenarioId: string, transitionSec: number) => void;
   onResetDefault: () => void;
   syncStatus: string;
+  connectedDevices?: number;
   lastToast: string | null;
 }
 
@@ -201,7 +202,7 @@ const ScrubVitalControl: React.FC<ScrubVitalProps> = ({
             value={value}
             onChange={(e) => onChange(clamp(Number(e.target.value)))}
             style={{ color: colorStyle }}
-            className="font-mono-num min-h-[30px] w-16 rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-1.5 text-center text-sm font-bold"
+            className="vp-num min-h-[32px] w-16 rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-1.5 text-center text-sm font-bold"
           />
           <button
             type="button"
@@ -240,7 +241,7 @@ const ScrubVitalControl: React.FC<ScrubVitalProps> = ({
               key={qv}
               type="button"
               onClick={() => onChange(qv)}
-              className={`font-mono-num min-h-[26px] cursor-pointer rounded border px-2 text-xs font-semibold transition ${
+              className={`vp-num min-h-[28px] cursor-pointer rounded border px-2 text-[13px] font-semibold transition ${
                 Math.round(value) === qv
                   ? 'border-[var(--alnas-cyan)] bg-[var(--vp-active-bg)] text-[var(--alnas-cyan-strong)]'
                   : 'border-[var(--vp-border)] bg-[var(--vp-surface)] text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
@@ -266,6 +267,7 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
   onApplyScenario,
   onResetDefault,
   syncStatus,
+  connectedDevices = 1,
   lastToast,
 }) => {
   const [tab, setTab] = useState<ControllerTab>('rhythms');
@@ -393,8 +395,8 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
         <div className="flex min-w-0 flex-1 items-center justify-between gap-2 sm:flex-initial sm:justify-start">
           <div className="flex items-center gap-2">
             <HeartPulse className="h-4 w-4 text-[var(--alnas-heart)]" />
-            <h2 className="text-xs font-bold text-[var(--vp-text)]">Instructor Remote</h2>
-            <span className="font-mono-num text-xs text-[var(--vp-muted)]">
+            <h2 className="text-[13px] font-bold text-[var(--vp-text)]">Instructor Remote</h2>
+            <span className="vp-num text-[13px] text-[var(--vp-muted)]">
               ·{' '}
               <strong
                 className={
@@ -403,6 +405,7 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
               >
                 {syncStatus}
               </strong>
+              {connectedDevices > 1 ? ` (${connectedDevices})` : ''}
             </span>
           </div>
 
@@ -410,7 +413,7 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
             type="button"
             onClick={onResetDefault}
             title="Reset to Normal Sinus Rhythm"
-            className="flex min-h-[28px] cursor-pointer items-center gap-1 rounded-md border border-[var(--vp-border)] bg-[var(--vp-raised)] px-2 text-xs font-semibold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)] sm:hidden"
+            className="flex min-h-[32px] cursor-pointer items-center gap-1 rounded-md border border-[var(--vp-border)] bg-[var(--vp-raised)] px-2.5 text-[13px] font-semibold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)] sm:hidden"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             <span>NSR</span>
@@ -425,7 +428,7 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
                 key={sec}
                 type="button"
                 onClick={() => setTransitionSec(sec)}
-                className={`font-mono-num cursor-pointer border-b-2 px-1.5 py-0.5 text-xs font-bold transition ${
+                className={`vp-num cursor-pointer border-b-2 px-1.5 py-0.5 text-[13px] font-bold transition ${
                   transitionSec === sec
                     ? 'border-[var(--alnas-cyan)] text-[var(--vp-text)]'
                     : 'border-transparent text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
@@ -442,22 +445,22 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
               onClick={() => setShowLivePreview((p) => !p)}
               aria-expanded={showLivePreview}
               title="Toggle Live Monitor Oscilloscope Preview"
-              className={`flex min-h-[30px] cursor-pointer items-center gap-1 rounded-md border px-2 text-xs font-semibold transition ${
+              className={`flex min-h-[32px] cursor-pointer items-center gap-1 rounded-md border px-2.5 text-[13px] font-semibold transition ${
                 showLivePreview
                   ? 'border-[var(--alnas-cyan)] bg-[var(--vp-active-bg)] text-[var(--alnas-cyan-strong)]'
                   : 'border-[var(--vp-border)] bg-[var(--vp-raised)] text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
               }`}
             >
-              <Monitor className="h-3.5 w-3.5" />
+              <Monitor className="h-4 w-4" />
               <span className="hidden sm:inline">Preview</span>
-              {showLivePreview ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+              {showLivePreview ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
             </button>
 
             <button
               type="button"
               onClick={onResetDefault}
               title="Reset to Normal Sinus Rhythm"
-              className="hidden min-h-[30px] cursor-pointer items-center gap-1 rounded-md border border-[var(--vp-border)] bg-[var(--vp-raised)] px-2.5 text-xs font-semibold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)] sm:flex"
+              className="hidden min-h-[32px] cursor-pointer items-center gap-1 rounded-md border border-[var(--vp-border)] bg-[var(--vp-raised)] px-2.5 text-[13px] font-semibold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)] sm:flex"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               <span>NSR</span>
@@ -468,12 +471,12 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
 
       {/* LIVE OSCILLOSCOPE MINI-PREVIEW (So phone instructor sees what students see!) */}
       {showLivePreview && (
-        <div className="border-b border-[var(--vp-border)] bg-[#060b12]">
-          <div className="flex items-center justify-between gap-2 whitespace-nowrap border-b border-slate-800/80 px-3 py-1 text-xs">
-            <span className="font-mono-num truncate font-bold text-[#00f07a]">
+        <div className="border-b border-[var(--vp-border)] bg-[#020a13]">
+          <div className="flex items-center justify-between gap-2 whitespace-nowrap border-b border-slate-800/80 px-3 py-1 text-[13px]">
+            <span className="vp-num truncate font-bold text-[#00f07a]">
               LIVE · {RHYTHM_MAP[state.rhythm].shortName}
             </span>
-            <span className="font-mono-num shrink-0 text-slate-300">
+            <span className="vp-num shrink-0 text-slate-300">
               HR{' '}
               {state.rhythm === 'asystole' || state.rhythm === 'vfib_coarse' || state.rhythm === 'vfib_fine'
                 ? 0
@@ -496,7 +499,7 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
       {/* LIVE FEEDBACK / PROTOCOL NOTE STRIP */}
       <div
         role="status"
-        className="flex items-center justify-between gap-2 border-b border-[var(--vp-border)] bg-[var(--vp-active-bg)] px-3 py-1.5 text-xs"
+        className="flex items-center justify-between gap-2 border-b border-[var(--vp-border)] bg-[var(--vp-active-bg)] px-3 py-1.5 text-[13px]"
       >
         <span className="truncate font-semibold text-[var(--vp-text)]">
           {lastToast || profSpec.palsNote}
@@ -505,7 +508,7 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
           <button
             type="button"
             onClick={() => pushRemoteOverlay('none')}
-            className="shrink-0 cursor-pointer rounded border border-[var(--alnas-cyan)] bg-[var(--vp-surface)] px-2 py-0.5 text-xs font-bold text-[var(--alnas-cyan-strong)]"
+            className="shrink-0 cursor-pointer rounded border border-[var(--alnas-cyan)] bg-[var(--vp-surface)] px-2 py-0.5 text-[12px] font-bold text-[var(--alnas-cyan-strong)]"
           >
             Screen: {state.remoteOverlay.toUpperCase()} ×
           </button>
@@ -519,7 +522,7 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
       <div
         role="tablist"
         aria-label="Controller sections"
-        className="grid grid-cols-5 border-b border-[var(--vp-border)] bg-[var(--vp-surface-alt)] text-xs font-bold"
+        className="grid grid-cols-5 border-b border-[var(--vp-border)] bg-[var(--vp-surface-alt)] text-[13px] font-bold"
       >
         {[
           { id: 'rhythms', label: 'Rhythms', icon: Activity },
@@ -534,13 +537,13 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
             role="tab"
             aria-selected={tab === id}
             onClick={() => setTab(id as ControllerTab)}
-            className={`flex min-h-[42px] cursor-pointer flex-col items-center justify-center gap-0.5 border-b-2 px-1 py-1.5 transition sm:flex-row sm:gap-1.5 ${
+            className={`flex min-h-[44px] cursor-pointer flex-col items-center justify-center gap-0.5 border-b-2 px-1 py-1.5 transition sm:flex-row sm:gap-1.5 ${
               tab === id
                 ? 'border-[var(--alnas-cyan)] bg-[var(--vp-active-bg)] text-[var(--alnas-cyan-strong)]'
                 : 'border-transparent text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
             }`}
           >
-            <Icon className="h-3.5 w-3.5" />
+            <Icon className="h-4 w-4" />
             <span className="truncate">{label}</span>
           </button>
         ))}
@@ -553,20 +556,20 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
           <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-2">
               <div className="relative flex-1 min-w-[160px]">
-                <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--vp-muted)]" />
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 h-4 w-4 -translate-y-1/2 text-[var(--vp-muted)]" />
                 <input
                   type="search"
                   value={rhythmQuery}
                   onChange={(e) => setRhythmQuery(e.target.value)}
                   aria-label="Search arrhythmias"
                   placeholder="Search rhythms (SVT, JET, Wellens, VF...)"
-                  className="min-h-[34px] w-full rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] py-1 pr-2.5 pl-8 text-xs text-[var(--vp-text)] placeholder:text-[var(--vp-muted)]"
+                  className="min-h-[38px] w-full rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] py-1 pr-2.5 pl-8 text-[13px] text-[var(--vp-text)] placeholder:text-[var(--vp-muted)]"
                 />
               </div>
 
               <label
                 title="Preserve your custom HR, BP, SpO2, EtCO2 & RR when changing rhythms"
-                className="flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] px-2.5 text-xs font-semibold text-[var(--vp-text)]"
+                className="flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] px-3 text-[13px] font-semibold text-[var(--vp-text)]"
               >
                 <input
                   type="checkbox"
@@ -577,11 +580,11 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
               </label>
             </div>
 
-            <div className="flex flex-wrap gap-1 border-b border-[var(--vp-border)] pb-1">
+            <div className="flex flex-nowrap gap-1 overflow-x-auto whitespace-nowrap border-b border-[var(--vp-border)] pb-1">
               <button
                 type="button"
                 onClick={() => setRhythmCat('all')}
-                className={`cursor-pointer border-b-2 px-2 py-1 text-xs font-bold ${
+                className={`shrink-0 cursor-pointer border-b-2 px-2 py-1 text-[13px] font-bold ${
                   rhythmCat === 'all'
                     ? 'border-[var(--alnas-cyan)] text-[var(--alnas-cyan-strong)]'
                     : 'border-transparent text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
@@ -594,7 +597,7 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
                   key={c.id}
                   type="button"
                   onClick={() => setRhythmCat(c.id)}
-                  className={`cursor-pointer border-b-2 px-2 py-1 text-xs font-bold ${
+                  className={`shrink-0 cursor-pointer border-b-2 px-2 py-1 text-[13px] font-bold ${
                     rhythmCat === c.id
                       ? 'border-[var(--alnas-cyan)] text-[var(--alnas-cyan-strong)]'
                       : 'border-transparent text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
@@ -606,7 +609,7 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
             </div>
 
             {filteredRhythms.length === 0 ? (
-              <div className="rounded-md border border-dashed border-[var(--vp-border)] p-5 text-center text-xs text-[var(--vp-muted)]">
+              <div className="rounded-md border border-dashed border-[var(--vp-border)] p-5 text-center text-[13px] text-[var(--vp-muted)]">
                 No rhythms match &ldquo;{rhythmQuery}&rdquo;. Clear search to view all 32 rhythms.
               </div>
             ) : (
@@ -618,7 +621,7 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
                       key={r.id}
                       type="button"
                       onClick={() => onSelectRhythm(r.id, keepVitalsOnRhythmChange, transitionSec)}
-                      className={`flex min-h-[54px] cursor-pointer flex-col items-start justify-between rounded-md border p-2 text-left transition ${
+                      className={`flex min-h-[58px] cursor-pointer flex-col items-start justify-between rounded-md border p-2.5 text-left transition ${
                         active
                           ? 'border-[var(--alnas-cyan)] bg-[var(--vp-active-bg)] text-[var(--vp-text)]'
                           : r.shockable
@@ -627,24 +630,24 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
                       }`}
                     >
                       <div className="flex w-full items-center justify-between gap-1">
-                        <span className="text-xs font-bold leading-tight">{r.shortName}</span>
+                        <span className="text-[13px] font-bold leading-tight">{r.shortName}</span>
                         {r.shockable && (
-                          <span className="rounded bg-[#e11d48]/20 px-1.5 py-0.5 text-xs font-bold text-[var(--vp-danger-text)]">
+                          <span className="rounded bg-[#E91C2D]/20 px-1.5 py-0.5 text-[11px] font-bold text-[var(--vp-danger-text)]">
                             SHOCK
                           </span>
                         )}
                       </div>
-                      <span className="line-clamp-1 text-xs text-[var(--vp-muted)]">{r.name}</span>
+                      <span className="line-clamp-1 text-[13px] text-[var(--vp-muted)]">{r.name}</span>
                     </button>
                   );
                 })}
               </div>
             )}
 
-            <div className="rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] p-3 text-xs">
+            <div className="rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] p-3 text-[13px]">
               <div className="font-bold text-[var(--alnas-cyan-strong)]">{RHYTHM_MAP[state.rhythm].name}</div>
               <p className="mt-1 leading-relaxed text-[var(--vp-muted)]">{RHYTHM_MAP[state.rhythm].description}</p>
-              <div className="mt-2 rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2.5 py-1.5 text-xs text-[var(--vp-text)]">
+              <div className="mt-2 rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2.5 py-1.5 text-[13px] text-[var(--vp-text)]">
                 <strong className="text-[var(--alnas-warm)]">First-Line Action:</strong>{' '}
                 {RHYTHM_MAP[state.rhythm].firstLineAction}
               </div>
@@ -665,7 +668,7 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
                   <label className="block text-xs">
                     <div className="flex justify-between text-[var(--vp-muted)]">
                       <span>ST-Segment Shift</span>
-                      <strong className="font-mono-num text-[var(--vp-ecg)]">
+                      <strong className="vp-num text-[var(--vp-ecg)]">
                         {state.morphology.stElevationMm > 0 ? '+' : ''}
                         {state.morphology.stElevationMm.toFixed(1)} mm
                       </strong>
@@ -684,7 +687,7 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
                   <label className="block text-xs">
                     <div className="flex justify-between text-[var(--vp-muted)]">
                       <span>Serum Potassium (K⁺)</span>
-                      <strong className="font-mono-num text-[var(--alnas-warm)]">
+                      <strong className="vp-num text-[var(--alnas-warm)]">
                         {state.morphology.potassium.toFixed(1)} mEq/L
                       </strong>
                     </div>
@@ -708,7 +711,7 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
                   <label className="block text-xs">
                     <div className="flex justify-between text-[var(--vp-muted)]">
                       <span>PR Interval</span>
-                      <strong className="font-mono-num text-[var(--vp-text)]">{state.morphology.prIntervalMs} ms</strong>
+                      <strong className="vp-num text-[var(--vp-text)]">{state.morphology.prIntervalMs} ms</strong>
                     </div>
                     <input
                       type="range"
@@ -724,7 +727,7 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
                   <label className="block text-xs">
                     <div className="flex justify-between text-[var(--vp-muted)]">
                       <span>QRS Duration</span>
-                      <strong className="font-mono-num text-[var(--vp-text)]">{state.morphology.qrsWidthMs} ms</strong>
+                      <strong className="vp-num text-[var(--vp-text)]">{state.morphology.qrsWidthMs} ms</strong>
                     </div>
                     <input
                       type="range"
@@ -930,8 +933,8 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
                     className="flex cursor-pointer flex-col justify-between rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] p-3 text-left transition hover:border-[var(--alnas-cyan)]"
                   >
                     <div className="flex w-full items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-[var(--vp-text)]">{drug.name}</span>
-                      <span className="font-mono-num rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-1.5 py-0.5 text-xs font-semibold text-[var(--alnas-cyan-strong)]">
+                      <span className="text-[13px] font-bold text-[var(--vp-text)]">{drug.name}</span>
+                      <span className="vp-num rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-1.5 py-0.5 text-[12px] font-semibold text-[var(--alnas-cyan-strong)]">
                         {activeDose}
                       </span>
                     </div>
@@ -947,7 +950,7 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
         {tab === 'cases' && (
           <div className="space-y-4">
             <div className="space-y-1.5">
-              <h3 className="text-xs font-bold text-[var(--alnas-cyan-strong)]">
+              <h3 className="text-[13px] font-bold text-[var(--alnas-purple)]">
                 Al Nas Pediatric Cardiac PICU Cases ({picuCases.length})
               </h3>
               {picuCases.map((sc) => (
@@ -955,15 +958,15 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
                   key={sc.id}
                   type="button"
                   onClick={() => onApplyScenario(sc.id, transitionSec || sc.transitionSec)}
-                  className="w-full cursor-pointer rounded-md border border-[var(--alnas-cyan)]/35 bg-[var(--vp-active-bg)] p-3 text-left transition hover:border-[var(--alnas-cyan)]"
+                  className="w-full cursor-pointer rounded-md border border-[var(--alnas-purple)]/40 bg-[var(--vp-picu-bg)] p-3 text-left transition hover:border-[var(--alnas-purple)]"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-[var(--vp-text)]">{sc.name}</span>
-                    <span className="shrink-0 rounded bg-[var(--vp-surface)] px-2 py-0.5 text-xs font-bold text-[var(--alnas-cyan-strong)]">
+                    <span className="text-[13px] font-bold text-[var(--vp-text)]">{sc.name}</span>
+                    <span className="shrink-0 rounded bg-[var(--vp-surface)] px-2 py-0.5 text-[12px] font-bold text-[var(--alnas-purple)]">
                       {sc.category}
                     </span>
                   </div>
-                  <p className="mt-1 text-xs leading-snug text-[var(--vp-muted)]">{sc.brief}</p>
+                  <p className="mt-1 text-[13px] leading-snug text-[var(--vp-muted)]">{sc.brief}</p>
                 </button>
               ))}
             </div>
@@ -1023,7 +1026,7 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
                 <button
                   type="button"
                   onClick={savePreset}
-                  className="flex cursor-pointer items-center gap-1 rounded-md bg-[#005a9c] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#0077b6]"
+                  className="flex cursor-pointer items-center gap-1 rounded-md bg-[#0076a3] px-3 py-1.5 text-[13px] font-bold text-white hover:bg-[#008fc1]"
                 >
                   <BookmarkPlus className="h-3.5 w-3.5" /> Save
                 </button>
@@ -1106,9 +1109,9 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
                       type="button"
                       onClick={() => pushRemoteOverlay(id)}
                       aria-pressed={active}
-                      className={`flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-md border px-2 text-xs font-bold transition ${
+                      className={`flex min-h-[42px] cursor-pointer items-center justify-center gap-1.5 rounded-md border px-2 text-[13px] font-bold transition ${
                         active
-                          ? 'border-[var(--alnas-cyan)] bg-[#005a9c] text-white'
+                          ? 'border-[var(--alnas-cyan)] bg-[#0076a3] text-white'
                           : 'border-[var(--vp-border)] bg-[var(--vp-surface)] text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]'
                       }`}
                     >
@@ -1153,7 +1156,7 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
                   type="button"
                   onClick={() => sendClinicalCue(cueDraft)}
                   disabled={!cueDraft.trim()}
-                  className="cursor-pointer rounded-md bg-[#005a9c] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#0077b6] disabled:opacity-40"
+                  className="cursor-pointer rounded-md bg-[#0076a3] px-3 py-1.5 text-[13px] font-bold text-white hover:bg-[#008fc1] disabled:opacity-40"
                 >
                   Send
                 </button>

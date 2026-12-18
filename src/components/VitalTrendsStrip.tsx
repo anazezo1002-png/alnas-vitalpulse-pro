@@ -68,8 +68,8 @@ export const VitalTrendsStrip: React.FC<VitalTrendsStripProps> = ({ points, onCl
     >
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <TrendingUp className="h-3.5 w-3.5 text-[var(--alnas-cyan)]" />
-          <span className="text-xs font-bold text-[var(--vp-text)]">Live Trend ({points.length}s)</span>
+          <TrendingUp className="h-4 w-4 text-[var(--alnas-cyan)]" />
+          <span className="text-[13px] font-bold text-[var(--vp-text)]">Live Trend ({points.length}s)</span>
 
           <div className="flex items-center gap-1 border-l border-[var(--vp-border)] pl-2">
             {METRICS.map((m) => (
@@ -77,7 +77,7 @@ export const VitalTrendsStrip: React.FC<VitalTrendsStripProps> = ({ points, onCl
                 key={m.id}
                 type="button"
                 onClick={() => setMetric(m.id)}
-                className={`cursor-pointer border-b-2 px-2 py-0.5 text-xs font-semibold transition ${
+                className={`cursor-pointer border-b-2 px-2 py-0.5 text-[13px] font-semibold transition ${
                   metric === m.id
                     ? 'border-[var(--alnas-cyan)] text-[var(--vp-text)]'
                     : 'border-transparent text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
@@ -89,11 +89,11 @@ export const VitalTrendsStrip: React.FC<VitalTrendsStripProps> = ({ points, onCl
           </div>
         </div>
 
-        <div className="flex items-center gap-3 text-xs">
-          <span className="font-mono-num text-[var(--vp-text)]">
+        <div className="flex items-center gap-3 text-[13px]">
+          <span className="vp-num text-[var(--vp-text)]">
             Now: <strong style={{ color: meta.colorVar }}>{latest ?? '—'}</strong> {meta.unit}
           </span>
-          <span className="font-mono-num hidden text-[var(--vp-muted)] sm:inline">
+          <span className="vp-num hidden text-[var(--vp-muted)] sm:inline">
             Min {trough ?? '—'} · Max {peak ?? '—'}
           </span>
           <button

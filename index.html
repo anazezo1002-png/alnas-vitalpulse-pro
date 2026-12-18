@@ -16,7 +16,8 @@
         }
       } catch (e) {}
     </script>
-    <meta name="theme-color" content="#005a9c" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#008FC1" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#020D19" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <title>Al Nas VitalPulse Pro — Cardiac ICU &amp; PICU Clinical Simulator</title>
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
@@ -50,8 +51,16 @@
   </head>
   <body class="antialiased">
     <div id="root">
-      <div style="display:flex;height:100dvh;align-items:center;justify-content:center;font-family:system-ui,-apple-system,sans-serif;font-size:14px;font-weight:600;opacity:0.75;">
-        Loading Al Nas VitalPulse Pro…
+      <div style="display:flex;height:100dvh;flex-direction:column;gap:10px;align-items:center;justify-content:center;font-family:system-ui,-apple-system,sans-serif;font-size:14px;font-weight:600;opacity:0.85;">
+        <svg width="36" height="26" viewBox="0 0 64 44" aria-hidden="true">
+          <rect x="2" y="2" width="18" height="18" rx="4" fill="#E91C2D"/>
+          <rect x="23" y="2" width="18" height="18" rx="4" fill="#FA9E00"/>
+          <rect x="44" y="2" width="18" height="18" rx="4" fill="#8DC63F"/>
+          <rect x="2" y="24" width="18" height="18" rx="4" fill="#8DC63F"/>
+          <rect x="23" y="24" width="18" height="18" rx="4" fill="#008FC1"/>
+          <rect x="44" y="24" width="18" height="18" rx="4" fill="#582D83"/>
+        </svg>
+        <span>Loading Al Nas Hospital · VitalPulse Pro…</span>
       </div>
     </div>
     <script type="module" src="/src/main.tsx"></script>
@@ -65,7 +74,7 @@
               var u = el.getAttribute('src') || el.getAttribute('href');
               if (u) urls.push(new URL(u, location.href).href);
             });
-            caches.open('alnas-vp-cache-v2').then(function (c) { c.addAll(urls).catch(function () {}); });
+            caches.open('alnas-vp-cache-v3').then(function (c) { c.addAll(urls).catch(function () {}); });
           }).catch(function () {});
         });
       }
