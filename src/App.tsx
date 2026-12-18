@@ -497,6 +497,7 @@ export const App: React.FC = () => {
         onChangeRoomCode={handleChangeRoomCode}
         roster={session.sync.roster}
         syncStatus={session.sync.status}
+        syncTransport={session.sync.transport}
         networkInfo={session.sync.networkInfo}
         buildPairUrl={session.sync.buildPairUrl}
         onClose={() => setShowSyncPair(false)}

@@ -5,7 +5,7 @@ import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { Check, Copy, Info, Monitor, QrCode, Smartphone, Users, Wifi } from 'lucide-react';
 import type { RoomRoster, ViewMode } from '../types/monitor';
-import type { NetworkInfo, SyncStatus } from '../sync/useRoomSync';
+import type { NetworkInfo, SyncStatus, SyncTransport } from '../sync/useRoomSync';
 import { ClinicalDialog } from './ui/ClinicalDialog';
 
 interface SyncPairModalProps {
@@ -14,6 +14,7 @@ interface SyncPairModalProps {
   onChangeRoomCode: (code: string) => void;
   roster: RoomRoster;
   syncStatus: SyncStatus;
+  syncTransport?: SyncTransport;
   networkInfo: NetworkInfo | null;
   buildPairUrl: (targetMode: ViewMode) => string;
   onClose: () => void;
@@ -25,6 +26,7 @@ export const SyncPairModal: React.FC<SyncPairModalProps> = ({
   onChangeRoomCode,
   roster,
   syncStatus,
+  syncTransport = 'local-tab',
   networkInfo,
   buildPairUrl,
   onClose,
@@ -143,7 +145,13 @@ export const SyncPairModal: React.FC<SyncPairModalProps> = ({
                 }`}
               />
               <span className="font-bold text-[var(--vp-text)]">
-                {syncStatus === 'connected' ? 'WebSocket Sync Active' : 'Local Multi-Tab Sync'}
+                {syncStatus === 'connected'
+                  ? syncTransport === 'cloud-wss'
+                    ? 'Cloud WSS Sync Active (Global)'
+                    : 'LAN WebSocket Sync Active'
+                  : syncStatus === 'connecting'
+                  ? 'Connecting to Sync Server...'
+                  : 'Local Multi-Tab Sync'}
               </span>
             </div>
             <div className="font-mono-num flex items-center gap-1.5 text-xs text-[var(--alnas-cyan-strong)]">
@@ -178,7 +186,7 @@ export const SyncPairModal: React.FC<SyncPairModalProps> = ({
             </div>
             <div className="grid grid-cols-2 gap-2 pt-1">
               <a
-                href={`/?mode=monitor&room=${roomCode}`}
+                href={`?mode=monitor&room=${roomCode}`}
                 target="_blank"
                 rel="noreferrer"
                 className="flex min-h-[36px] items-center justify-center rounded-md border border-[var(--vp-border)] bg-[var(--vp-surface)] text-xs font-semibold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"
@@ -186,7 +194,7 @@ export const SyncPairModal: React.FC<SyncPairModalProps> = ({
                 Open Monitor Tab ↗
               </a>
               <a
-                href={`/?mode=controller&room=${roomCode}`}
+                href={`?mode=controller&room=${roomCode}`}
                 target="_blank"
                 rel="noreferrer"
                 className="flex min-h-[36px] items-center justify-center rounded-md border border-[var(--vp-border)] bg-[var(--vp-surface)] text-xs font-semibold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"

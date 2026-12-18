@@ -2,14 +2,14 @@
   "name": "Al Nas VitalPulse Pro — Cardiac ICU & PICU Clinical Simulator",
   "short_name": "Al Nas VitalPulse",
   "description": "Real-time dual-device ICU & PICU patient monitor, 32-arrhythmia synthesizer, defibrillator, pharmacology & ventilator simulator.",
-  "start_url": "/",
+  "start_url": "./",
   "display": "standalone",
   "background_color": "#080b11",
   "theme_color": "#005a9c",
   "orientation": "any",
   "icons": [
     {
-      "src": "/icon.svg",
+      "src": "./icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any maskable"

@@ -1,5 +1,7 @@
 # Al Nas VitalPulse Pro — Cardiac ICU & PICU Clinical Simulator
 
+**Live Free Worldwide Web App (Zero-Install PWA):** https://anazezo1002-png.github.io/alnas-vitalpulse-pro/
+
 ## What It Is
 **Al Nas VitalPulse Pro** is an open-source, browser-based (PWA) hospital ICU & Pediatric Cardiac ICU (PICU) patient monitor, arrhythmia synthesizer, defibrillator/pacer, mechanical ventilator, pharmacology, and dual-device remote-controlled clinical simulator.
 

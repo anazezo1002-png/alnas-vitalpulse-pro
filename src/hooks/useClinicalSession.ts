@@ -132,6 +132,7 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode) {
   const sync = useRoomSync({
     roomCode,
     role: viewMode,
+    getCurrentState: () => stateRef.current,
     onRemoteState: handleRemoteState,
     onRemoteAction: handleRemoteAction,
   });
