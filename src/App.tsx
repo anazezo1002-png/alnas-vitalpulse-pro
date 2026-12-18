@@ -73,6 +73,15 @@ export const App: React.FC = () => {
     window.history.replaceState({}, '', url.toString());
   }, [viewMode, roomCode]);
 
+  // Pre-warm SyncPairModal on Monitor/Studio screens after initial paint so clicking QR is instant (<10ms)
+  useEffect(() => {
+    if (viewMode === 'controller') return;
+    const t = window.setTimeout(() => {
+      void import('./components/SyncPairModal');
+    }, 800);
+    return () => window.clearTimeout(t);
+  }, [viewMode]);
+
   // Reactively honor Remote Screen Push (12-Lead / Ventilator / ABG Labs / Trends) on Monitor & Studio screens
   useEffect(() => {
     if (viewMode === 'controller') return;
