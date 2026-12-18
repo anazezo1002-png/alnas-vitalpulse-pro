@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.taste-skill/
+tsconfig.tsbuildinfo
+.env
+.env.*
+*.log

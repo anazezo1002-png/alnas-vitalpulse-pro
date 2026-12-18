@@ -1,0 +1,37 @@
+{
+  "name": "vitalpulse-sim",
+  "version": "1.0.0",
+  "private": true,
+  "description": "VitalPulse Pro — Open-Source Multi-Parameter ICU Monitor, Arrhythmia, Defibrillator, Ventilator & Dual-Device Clinical Simulator",
+  "type": "module",
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n SYNC,VITE -c cyan,green \"node server/sync-server.mjs\" \"vite --host\"",
+    "build": "tsc -b && vite build",
+    "start": "node server/sync-server.mjs --serve-dist",
+    "test": "vitest run",
+    "lint": "tsc --noEmit"
+  },
+  "dependencies": {
+    "lucide-react": "^0.511.0",
+    "qrcode": "^1.5.4",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "ws": "^8.18.2"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.7",
+    "@types/node": "^22.15.21",
+    "@types/qrcode": "^1.5.5",
+    "@types/react": "^19.1.4",
+    "@types/react-dom": "^19.1.5",
+    "@vitejs/plugin-react": "^4.5.0",
+    "concurrently": "^9.1.2",
+    "tailwindcss": "^4.1.7",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5",
+    "vitest": "^3.1.4"
+  }
+}

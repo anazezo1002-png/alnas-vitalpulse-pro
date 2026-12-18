@@ -1,0 +1,18 @@
+{
+  "name": "VitalPulse Pro — Clinical ICU & Arrhythmia Simulator",
+  "short_name": "VitalPulse",
+  "description": "Real-time dual-device ICU patient monitor, arrhythmia synthesizer, defibrillator, pharmacology & ventilator simulator.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#06090f",
+  "theme_color": "#06090f",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

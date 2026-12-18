@@ -1,0 +1,252 @@
+/* Al Nas VitalPulse Pro — Dual Day & Night Clinical Telemetry Design System
+ * Implements modern-web-guidance (color-scheme + light-dark() + component-specific dark oscilloscope + native <dialog>)
+ * combined with Al Nas Hospital humanitarian palette & Data Terminal precision craft.
+ */
+@import "tailwindcss";
+
+:root {
+  color-scheme: light dark;
+
+  &:has(> head > meta[name="color-scheme"][content="dark"]) {
+    color-scheme: dark;
+  }
+  &:has(> head > meta[name="color-scheme"][content="light"]) {
+    color-scheme: light;
+  }
+
+  /* Al Nas Hospital Institutional Brand Colors */
+  --alnas-blue: #005a9c;
+  --alnas-cyan: light-dark(#0077b6, #00a3e0);
+  --alnas-cyan-strong: light-dark(#005a9c, #1ad8ff);
+  --alnas-emerald: light-dark(#0f7a3a, #16a34a);
+  --alnas-heart: light-dark(#c8163e, #e11d48);
+  --alnas-warm: light-dark(#b45309, #d99b26);
+
+  /* Adaptive Day (Morning Ward / Lecture Hall) & Night (Dark ICU) Surface Scale */
+  --vp-ground: light-dark(#eef4f9, #080b11);
+  --vp-surface: light-dark(#ffffff, #0d121b);
+  --vp-surface-alt: light-dark(#f6f9fc, #0a0f18);
+  --vp-raised: light-dark(#e9f0f7, #141c2b);
+  --vp-hover: light-dark(#dde8f3, #1a2538);
+  --vp-border: light-dark(#cedbe8, #1e2a3d);
+  --vp-rule: light-dark(#e2ebf3, #151e2c);
+
+  /* WCAG 2.2 AA/AAA Text Hierarchy (≥ 6.5:1 on both Day and Night surfaces) */
+  --vp-text: light-dark(#0c1b2e, #f1f5f9);
+  --vp-text-secondary: light-dark(#2b425b, #cbd5e1);
+  --vp-muted: light-dark(#465d75, #9ba8bc);
+  --vp-on-accent: light-dark(#ffffff, #050b12);
+
+  /* Adaptive High-Contrast Clinical Telemetry Numerics (WCAG AA on both white & dark surfaces) */
+  --vp-ecg: light-dark(#047843, #00f07a);
+  --vp-spo2: light-dark(#006b99, #1ad8ff);
+  --vp-abp: light-dark(#be123c, #ff4d63);
+  --vp-etco2: light-dark(#9a5b00, #facc15);
+  --vp-resp: light-dark(#1e293b, #e2e8f0);
+  --vp-temp: light-dark(#b45309, #f59e0b);
+  --vp-cvp: light-dark(#0369a1, #38bdf8);
+
+  /* Active Selection & Status Tints */
+  --vp-active-bg: light-dark(rgba(0, 90, 156, 0.1), rgba(0, 163, 224, 0.14));
+  --vp-danger-bg: light-dark(rgba(200, 22, 62, 0.08), rgba(225, 29, 72, 0.14));
+  --vp-danger-border: light-dark(rgba(200, 22, 62, 0.4), rgba(225, 29, 72, 0.5));
+  --vp-danger-text: light-dark(#9f1239, #fecdd3);
+  --vp-warn-bg: light-dark(rgba(180, 83, 9, 0.1), rgba(217, 155, 38, 0.15));
+  --vp-warn-border: light-dark(rgba(180, 83, 9, 0.45), rgba(217, 155, 38, 0.5));
+  --vp-ok-bg: light-dark(rgba(15, 122, 58, 0.1), rgba(22, 163, 74, 0.16));
+
+  /* Typography — Public Sans primary (matches taste-skill Data Terminal sheet) */
+  --vp-font-ui: 'Public Sans', 'Figtree', system-ui, -apple-system, sans-serif;
+  --vp-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+  /* Monitor Shell Tokens (adapt to Day/Night while keeping oscilloscope glass crisp dark) */
+  --vp-monitor-bg: light-dark(#ffffff, #070b11);
+  --vp-monitor-panel: light-dark(#f8fbfe, #0c121c);
+  --vp-monitor-border: light-dark(#c8d8e8, #1b283b);
+  --vp-monitor-accent: light-dark(#005a9c, #00a3e0);
+  --vp-monitor-radius: 6px;
+
+  /* Adaptive Scrollbar Colors */
+  --vp-scroll-track: light-dark(#e6eef6, #080b11);
+  --vp-scroll-thumb: light-dark(#94abc2, #2b3c54);
+  scrollbar-color: var(--vp-scroll-thumb) var(--vp-scroll-track);
+  accent-color: var(--alnas-cyan);
+  caret-color: var(--alnas-cyan);
+}
+
+/* 4 Hospital Hardware Skins (adjust accent & frame tint cleanly in both Day & Night) */
+[data-skin="alnas"] {
+  --vp-monitor-border: light-dark(#bfd4e8, #16304c);
+  --vp-monitor-accent: light-dark(#005a9c, #00a3e0);
+  --vp-monitor-radius: 6px;
+}
+
+[data-skin="philips"] {
+  --vp-monitor-border: light-dark(#cbd5e1, #1f2937);
+  --vp-monitor-accent: light-dark(#0284c7, #38bdf8);
+  --vp-monitor-radius: 4px;
+}
+
+[data-skin="mindray"] {
+  --vp-monitor-border: light-dark(#bbf7d0, #2a3952);
+  --vp-monitor-accent: light-dark(#15803d, #16a34a);
+  --vp-monitor-radius: 8px;
+}
+
+[data-skin="zoll"] {
+  --vp-monitor-border: light-dark(#fde68a, #155e75);
+  --vp-monitor-accent: light-dark(#b45309, #d99b26);
+  --vp-monitor-radius: 4px;
+}
+
+/* Component-Specific Dark Subtree for Clinical Oscilloscope Canvas (always surgical high-contrast dark glass) */
+.vp-oscilloscope {
+  color-scheme: only dark;
+  background-color: #060b12;
+  color: #f1f5f9;
+  accent-color: #00a3e0;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--vp-ground);
+  color: var(--vp-text);
+  font-family: var(--vp-font-ui);
+  overscroll-behavior: none;
+}
+
+::selection {
+  background: rgba(0, 163, 224, 0.28);
+  color: var(--vp-text);
+}
+
+/* WCAG 2.2 AA/AAA visible keyboard focus ring */
+:where(button, a, input, select, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--alnas-cyan);
+  outline-offset: 2px;
+}
+
+.font-mono-num {
+  font-family: var(--vp-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Native <dialog> modern-web-guidance rules (prevent page scroll behind modal) */
+dialog.vp-dialog {
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--vp-border);
+  border-radius: 10px;
+  background: var(--vp-surface);
+  color: var(--vp-text);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  max-width: calc(100dvw - 1.5rem);
+  max-height: calc(100dvh - 1.5rem);
+  overflow: hidden;
+}
+
+dialog.vp-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+dialog.vp-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.vp-dialog::backdrop {
+  background: light-dark(rgba(12, 27, 46, 0.55), rgba(4, 7, 13, 0.78));
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Legacy WebKit scrollbar fallback (only when scrollbar-color is unsupported) */
+@supports not (scrollbar-color: auto) {
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: var(--vp-scroll-track);
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--vp-scroll-thumb);
+    border-radius: 999px;
+  }
+}
+
+/* Clinical precision range sliders (adaptive Day & Night) */
+input[type="range"].vp-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--vp-border);
+  outline: none;
+  cursor: pointer;
+}
+input[type="range"].vp-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--vp-surface);
+  border: 2.5px solid var(--alnas-cyan);
+  cursor: pointer;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.14s ease;
+}
+input[type="range"].vp-slider::-webkit-slider-thumb:hover,
+input[type="range"].vp-slider::-webkit-slider-thumb:active {
+  transform: scale(1.14);
+  border-color: var(--alnas-blue);
+}
+
+/* IEC 60601-1-8 Alarm Flash (flat, high-contrast in both Day & Night) */
+@keyframes alarmFlashHigh {
+  0%, 100% {
+    background-color: #dc2626;
+    color: #ffffff;
+  }
+  50% {
+    background-color: #991b1b;
+    color: #fee2e2;
+  }
+}
+
+@keyframes alarmFlashMed {
+  0%, 100% {
+    background-color: #d97706;
+    color: #ffffff;
+  }
+  50% {
+    background-color: #92400e;
+    color: #fef3c7;
+  }
+}
+
+.alarm-banner-high {
+  animation: alarmFlashHigh 0.65s infinite;
+}
+.alarm-banner-med {
+  animation: alarmFlashMed 1.1s infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .alarm-banner-high,
+  .alarm-banner-med {
+    animation: none;
+  }
+  * {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+}

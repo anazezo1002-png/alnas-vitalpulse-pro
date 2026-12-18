@@ -1,0 +1,1358 @@
+/**
+ * Al Nas VitalPulse Pro — Omnipotent SimMon-Supercharged Instructor Remote Controller.
+ * Features:
+ * - Always-on All-Vitals Scrub Deck (HR, SBP, DBP, SpO2, EtCO2, RR, Temp, CVP)
+ * - Live Silent Oscilloscope Mini-Preview (auto-expanded in standalone mobile remote mode)
+ * - Remote Screen Push (push 12-Lead ECG, Ventilator, ABG Labs, Trends, Multi-Lead ECG, & Clinical Cue Banner directly onto student monitors over WebSocket)
+ * - 32 Arrhythmias with search + "Keep Vitals" lock toggle
+ * - Weight-calculated PALS/ACLS Drugs, Al Nas PICU & Adult Cases, and Progressive Sensors.
+ */
+import React, { useRef, useState } from 'react';
+import {
+  Activity,
+  BellOff,
+  BookmarkPlus,
+  Cast,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  Download,
+  Eye,
+  EyeOff,
+  FileSpreadsheet,
+  FlaskConical,
+  HeartPulse,
+  MessageSquare,
+  Monitor,
+  Pill,
+  Play,
+  RotateCcw,
+  Search,
+  Sliders,
+  Sparkles,
+  Trash2,
+  TrendingUp,
+  Upload,
+  Wind,
+  X,
+} from 'lucide-react';
+import type {
+  AbpVariant,
+  CapnoVariant,
+  EcgArtifact,
+  EcgDisplayMode,
+  EctopyPattern,
+  MonitorSkin,
+  PatientState,
+  RemoteOverlayId,
+  RhythmCategory,
+  RhythmId,
+  StemiTerritory,
+} from '../types/monitor';
+import { computeMap, RHYTHM_CATEGORIES, RHYTHM_MAP, RHYTHMS } from '../engine/rhythms';
+import { CLINICAL_SCENARIOS, DRUGS, getDynamicDrugDose } from '../engine/pharmacology';
+import { PATIENT_PROFILES } from '../engine/patientProfiles';
+import { AllVitalsBar } from './AllVitalsBar';
+import { WaveformCanvas } from './WaveformCanvas';
+
+interface CustomPreset {
+  id: string;
+  name: string;
+  state: PatientState;
+}
+
+interface ControllerViewProps {
+  state: PatientState;
+  stateRef: React.MutableRefObject<PatientState>;
+  shockSignalRef: React.MutableRefObject<number>;
+  /** Standalone mobile remote mode shows live mini-oscilloscope preview expanded by default. */
+  isStandaloneRemote?: boolean;
+  onPatch: (patch: Partial<PatientState>, transitionSec?: number, reason?: string) => void;
+  onSelectRhythm: (rhythm: RhythmId, keepCurrentVitals: boolean, transitionSec: number) => void;
+  onGiveDrug: (drugId: string) => void;
+  onApplyScenario: (scenarioId: string, transitionSec: number) => void;
+  onResetDefault: () => void;
+  syncStatus: string;
+  lastToast: string | null;
+}
+
+type ControllerTab = 'rhythms' | 'vitals' | 'drugs' | 'cases' | 'screen';
+
+const TRANSITION_OPTIONS = [0, 5, 15, 30, 60] as const;
+const STORAGE_KEY = 'alnas-vitalpulse-presets-v2';
+
+const QUICK_CLINICAL_CUES = [
+  'Patient complains of crushing substernal chest pain & diaphoresis',
+  'No palpable carotid pulse — unresponsive',
+  'Patient dizzy, BP dropping — prepare Synchronized Cardioversion',
+  'ROSC achieved — palpable pulse & spontaneous respirations',
+];
+
+function isSafePresetList(raw: unknown): raw is CustomPreset[] {
+  if (!Array.isArray(raw) || raw.length > 100) return false;
+  return raw.every(
+    (entry) =>
+      entry &&
+      typeof entry === 'object' &&
+      typeof entry.id === 'string' &&
+      typeof entry.name === 'string' &&
+      entry.state &&
+      typeof entry.state === 'object' &&
+      typeof entry.state.rhythm === 'string' &&
+      typeof entry.state.hr === 'number' &&
+      entry.state.hr >= 0 &&
+      entry.state.hr <= 450 &&
+      entry.state.sensors &&
+      entry.state.morphology
+  );
+}
+
+interface ScrubVitalProps {
+  label: string;
+  unit: string;
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  bigStep?: number;
+  colorStyle: string;
+  quickValues?: number[];
+  onChange: (val: number) => void;
+}
+
+const ScrubVitalControl: React.FC<ScrubVitalProps> = ({
+  label,
+  unit,
+  value,
+  min,
+  max,
+  step = 1,
+  bigStep = 10,
+  colorStyle,
+  quickValues,
+  onChange,
+}) => {
+  const dragStartRef = useRef<{ y: number; startVal: number } | null>(null);
+
+  const clamp = (v: number) => {
+    const rounded = step < 1 ? Number(v.toFixed(1)) : Math.round(v);
+    return Math.max(min, Math.min(max, rounded));
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).tagName === 'INPUT' || (e.target as HTMLElement).tagName === 'BUTTON') {
+      return;
+    }
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragStartRef.current = { y: e.clientY, startVal: value };
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragStartRef.current) return;
+    const dy = dragStartRef.current.y - e.clientY;
+    const delta = Math.round(dy / 4) * step;
+    onChange(clamp(dragStartRef.current.startVal + delta));
+  };
+
+  const handlePointerUp = () => {
+    dragStartRef.current = null;
+  };
+
+  return (
+    <div
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      className="select-none rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] p-2.5 touch-none transition hover:border-[var(--alnas-cyan)]/60"
+    >
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+        <div className="flex min-w-0 items-baseline gap-1.5 whitespace-nowrap">
+          <span className="text-xs font-bold" style={{ color: colorStyle }}>
+            {label}
+          </span>
+          <span className="text-xs text-[var(--vp-muted)]">
+            ({min}–{max} {unit}) · ↕
+          </span>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => onChange(clamp(value - bigStep))}
+            aria-label={`Decrease ${label} by ${bigStep}`}
+            className="min-h-[30px] cursor-pointer rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-1.5 text-xs font-bold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"
+          >
+            −{bigStep}
+          </button>
+          <button
+            type="button"
+            onClick={() => onChange(clamp(value - step))}
+            aria-label={`Decrease ${label} by ${step}`}
+            className="min-h-[30px] cursor-pointer rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2 text-xs font-bold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"
+          >
+            −
+          </button>
+          <input
+            type="number"
+            min={min}
+            max={max}
+            step={step}
+            aria-label={label}
+            value={value}
+            onChange={(e) => onChange(clamp(Number(e.target.value)))}
+            style={{ color: colorStyle }}
+            className="font-mono-num min-h-[30px] w-16 rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-1.5 text-center text-sm font-bold"
+          />
+          <button
+            type="button"
+            onClick={() => onChange(clamp(value + step))}
+            aria-label={`Increase ${label} by ${step}`}
+            className="min-h-[30px] cursor-pointer rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2 text-xs font-bold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"
+          >
+            +
+          </button>
+          <button
+            type="button"
+            onClick={() => onChange(clamp(value + bigStep))}
+            aria-label={`Increase ${label} by ${bigStep}`}
+            className="min-h-[30px] cursor-pointer rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-1.5 text-xs font-bold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"
+          >
+            +{bigStep}
+          </button>
+        </div>
+      </div>
+
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        aria-label={`${label} slider`}
+        value={value}
+        onChange={(e) => onChange(clamp(Number(e.target.value)))}
+        className="vp-slider w-full"
+      />
+
+      {quickValues && quickValues.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-1">
+          {quickValues.map((qv) => (
+            <button
+              key={qv}
+              type="button"
+              onClick={() => onChange(qv)}
+              className={`font-mono-num min-h-[26px] cursor-pointer rounded border px-2 text-xs font-semibold transition ${
+                Math.round(value) === qv
+                  ? 'border-[var(--alnas-cyan)] bg-[var(--vp-active-bg)] text-[var(--alnas-cyan-strong)]'
+                  : 'border-[var(--vp-border)] bg-[var(--vp-surface)] text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
+              }`}
+            >
+              {qv}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export const ControllerView: React.FC<ControllerViewProps> = ({
+  state,
+  stateRef,
+  shockSignalRef,
+  isStandaloneRemote = false,
+  onPatch,
+  onSelectRhythm,
+  onGiveDrug,
+  onApplyScenario,
+  onResetDefault,
+  syncStatus,
+  lastToast,
+}) => {
+  const [tab, setTab] = useState<ControllerTab>('rhythms');
+  const [rhythmCat, setRhythmCat] = useState<RhythmCategory | 'all'>('all');
+  const [rhythmQuery, setRhythmQuery] = useState('');
+  const [keepVitalsOnRhythmChange, setKeepVitalsOnRhythmChange] = useState(false);
+  const [transitionSec, setTransitionSec] = useState<number>(0);
+  const [showLivePreview, setShowLivePreview] = useState(isStandaloneRemote);
+  const [cueDraft, setCueDraft] = useState('');
+  const [presetName, setPresetName] = useState('');
+  const [importError, setImportError] = useState<string | null>(null);
+  const [customPresets, setCustomPresets] = useState<CustomPreset[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      const parsed = saved ? JSON.parse(saved) : [];
+      return isSafePresetList(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const savePreset = () => {
+    const label =
+      presetName.trim().slice(0, 80) ||
+      `${RHYTHM_MAP[state.rhythm].shortName} · HR ${state.hr} · ${state.sbp}/${state.dbp}`;
+    const next: CustomPreset[] = [
+      { id: `${Date.now()}`, name: label, state: structuredClone(state) },
+      ...customPresets,
+    ].slice(0, 50);
+    setCustomPresets(next);
+    setPresetName('');
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore quota errors
+    }
+  };
+
+  const deletePreset = (id: string) => {
+    const next = customPresets.filter((p) => p.id !== id);
+    setCustomPresets(next);
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore
+    }
+  };
+
+  const exportPresets = () => {
+    const blob = new Blob([JSON.stringify(customPresets, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'alnas-vitalpulse-scenarios.json';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const importPresets = (ev: React.ChangeEvent<HTMLInputElement>) => {
+    const file = ev.target.files?.[0];
+    if (!file || file.size > 512 * 1024) {
+      setImportError('File too large (max 512 KB).');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed: unknown = JSON.parse(String(reader.result));
+        if (!isSafePresetList(parsed)) {
+          setImportError('Invalid scenario JSON format.');
+          return;
+        }
+        setImportError(null);
+        setCustomPresets(parsed);
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed));
+      } catch {
+        setImportError('Could not parse JSON file.');
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const normalizedQuery = rhythmQuery.trim().toLowerCase();
+  const filteredRhythms = RHYTHMS.filter((r) => {
+    const catMatch = rhythmCat === 'all' || r.category === rhythmCat;
+    const textMatch =
+      !normalizedQuery ||
+      r.name.toLowerCase().includes(normalizedQuery) ||
+      r.shortName.toLowerCase().includes(normalizedQuery) ||
+      r.id.toLowerCase().includes(normalizedQuery);
+    return catMatch && textMatch;
+  });
+
+  const patchMorph = (morphPatch: Partial<PatientState['morphology']>, reason?: string) => {
+    onPatch({ morphology: { ...state.morphology, ...morphPatch } }, 0, reason);
+  };
+
+  const pushRemoteOverlay = (overlay: RemoteOverlayId) => {
+    const labels: Record<RemoteOverlayId, string> = {
+      none: 'Bedside Monitor',
+      '12lead': '12-Lead ECG',
+      ventilator: 'ICU Ventilator',
+      labs: 'ABG & Labs',
+    };
+    onPatch({ remoteOverlay: overlay }, 0, `Screen Push → ${labels[overlay]}`);
+  };
+
+  const sendClinicalCue = (cue: string) => {
+    const cleaned = cue.trim().slice(0, 160);
+    onPatch({ remoteCue: cleaned }, 0, cleaned ? `Cue sent: ${cleaned}` : 'Clinical cue cleared');
+    if (cleaned === cueDraft.trim()) setCueDraft('');
+  };
+
+  const profSpec = PATIENT_PROFILES[state.profile || 'adult'];
+  const picuCases = CLINICAL_SCENARIOS.filter((s) => s.category === 'PALS / PICU');
+  const adultCases = CLINICAL_SCENARIOS.filter((s) => s.category !== 'PALS / PICU');
+
+  return (
+    <section
+      aria-label="Instructor Remote Controller"
+      className="flex flex-col overflow-hidden rounded-lg border border-[var(--vp-border)] bg-[var(--vp-surface)] xl:h-full xl:min-h-0"
+    >
+      {/* SINGLE CLEAN CONTROL BAR: TITLE + TRANSITION SPEED + PREVIEW TOGGLE + NSR RESET */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--vp-border)] bg-[var(--vp-surface-alt)] px-3 py-2">
+        <div className="flex min-w-0 flex-1 items-center justify-between gap-2 sm:flex-initial sm:justify-start">
+          <div className="flex items-center gap-2">
+            <HeartPulse className="h-4 w-4 text-[var(--alnas-heart)]" />
+            <h2 className="text-xs font-bold text-[var(--vp-text)]">Instructor Remote</h2>
+            <span className="font-mono-num text-xs text-[var(--vp-muted)]">
+              ·{' '}
+              <strong
+                className={
+                  syncStatus === 'connected' ? 'text-[var(--alnas-emerald)]' : 'text-[var(--alnas-warm)]'
+                }
+              >
+                {syncStatus}
+              </strong>
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={onResetDefault}
+            title="Reset to Normal Sinus Rhythm"
+            className="flex min-h-[28px] cursor-pointer items-center gap-1 rounded-md border border-[var(--vp-border)] bg-[var(--vp-raised)] px-2 text-xs font-semibold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)] sm:hidden"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span>NSR</span>
+          </button>
+        </div>
+
+        <div className="flex w-full items-center justify-between gap-1.5 sm:w-auto sm:justify-end">
+          <div className="flex items-center gap-0.5 rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] px-1.5 py-0.5">
+            <Clock className="mr-1 h-3.5 w-3.5 text-[var(--alnas-cyan)]" />
+            {TRANSITION_OPTIONS.map((sec) => (
+              <button
+                key={sec}
+                type="button"
+                onClick={() => setTransitionSec(sec)}
+                className={`font-mono-num cursor-pointer border-b-2 px-1.5 py-0.5 text-xs font-bold transition ${
+                  transitionSec === sec
+                    ? 'border-[var(--alnas-cyan)] text-[var(--vp-text)]'
+                    : 'border-transparent text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
+                }`}
+              >
+                {sec === 0 ? 'Instant' : `${sec}s`}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowLivePreview((p) => !p)}
+              aria-expanded={showLivePreview}
+              title="Toggle Live Monitor Oscilloscope Preview"
+              className={`flex min-h-[30px] cursor-pointer items-center gap-1 rounded-md border px-2 text-xs font-semibold transition ${
+                showLivePreview
+                  ? 'border-[var(--alnas-cyan)] bg-[var(--vp-active-bg)] text-[var(--alnas-cyan-strong)]'
+                  : 'border-[var(--vp-border)] bg-[var(--vp-raised)] text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
+              }`}
+            >
+              <Monitor className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Preview</span>
+              {showLivePreview ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={onResetDefault}
+              title="Reset to Normal Sinus Rhythm"
+              className="hidden min-h-[30px] cursor-pointer items-center gap-1 rounded-md border border-[var(--vp-border)] bg-[var(--vp-raised)] px-2.5 text-xs font-semibold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)] sm:flex"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>NSR</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* LIVE OSCILLOSCOPE MINI-PREVIEW (So phone instructor sees what students see!) */}
+      {showLivePreview && (
+        <div className="border-b border-[var(--vp-border)] bg-[#060b12]">
+          <div className="flex items-center justify-between gap-2 whitespace-nowrap border-b border-slate-800/80 px-3 py-1 text-xs">
+            <span className="font-mono-num truncate font-bold text-[#00f07a]">
+              LIVE · {RHYTHM_MAP[state.rhythm].shortName}
+            </span>
+            <span className="font-mono-num shrink-0 text-slate-300">
+              HR {state.hr} · {state.sbp}/{state.dbp} · SpO₂ {state.spo2}%
+            </span>
+          </div>
+          <div className="vp-oscilloscope h-[108px] w-full">
+            <WaveformCanvas
+              stateRef={stateRef}
+              shockSignalRef={shockSignalRef}
+              previewMode
+              silent
+            />
+          </div>
+        </div>
+      )}
+
+      {/* LIVE FEEDBACK / PROTOCOL NOTE STRIP */}
+      <div
+        role="status"
+        className="flex items-center justify-between gap-2 border-b border-[var(--vp-border)] bg-[var(--vp-active-bg)] px-3 py-1.5 text-xs"
+      >
+        <span className="truncate font-semibold text-[var(--vp-text)]">
+          {lastToast || profSpec.palsNote}
+        </span>
+        {state.remoteOverlay !== 'none' && (
+          <button
+            type="button"
+            onClick={() => pushRemoteOverlay('none')}
+            className="shrink-0 cursor-pointer rounded border border-[var(--alnas-cyan)] bg-[var(--vp-surface)] px-2 py-0.5 text-xs font-bold text-[var(--alnas-cyan-strong)]"
+          >
+            Screen: {state.remoteOverlay.toUpperCase()} ×
+          </button>
+        )}
+      </div>
+
+      {/* ALL-VITALS ALWAYS-ON INTERACTIVE SCRUB DECK (ALL 8 VITALS AT ONCE) */}
+      <AllVitalsBar state={state} transitionSec={transitionSec} onPatch={onPatch} />
+
+      {/* 5 CLEAN UNDERLINE SECTION TABS */}
+      <div
+        role="tablist"
+        aria-label="Controller sections"
+        className="grid grid-cols-5 border-b border-[var(--vp-border)] bg-[var(--vp-surface-alt)] text-xs font-bold"
+      >
+        {[
+          { id: 'rhythms', label: 'Rhythms', icon: Activity },
+          { id: 'vitals', label: 'Wave/ECG', icon: Sliders },
+          { id: 'drugs', label: 'Drugs', icon: Pill },
+          { id: 'cases', label: 'Cases', icon: Sparkles },
+          { id: 'screen', label: 'Screen', icon: Cast },
+        ].map(({ id, label, icon: Icon }) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={tab === id}
+            onClick={() => setTab(id as ControllerTab)}
+            className={`flex min-h-[42px] cursor-pointer flex-col items-center justify-center gap-0.5 border-b-2 px-1 py-1.5 transition sm:flex-row sm:gap-1.5 ${
+              tab === id
+                ? 'border-[var(--alnas-cyan)] bg-[var(--vp-active-bg)] text-[var(--alnas-cyan-strong)]'
+                : 'border-transparent text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
+            }`}
+          >
+            <Icon className="h-3.5 w-3.5" />
+            <span className="truncate">{label}</span>
+          </button>
+        ))}
+      </div>
+
+      {/* SCROLLABLE TAB BODY */}
+      <div className="min-h-0 flex-1 overflow-y-auto p-3">
+        {/* ── TAB 1: RHYTHMS (INSTANT SEARCH + CATEGORIES + 32 RHYTHMS) ────── */}
+        {tab === 'rhythms' && (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative flex-1 min-w-[160px]">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--vp-muted)]" />
+                <input
+                  type="search"
+                  value={rhythmQuery}
+                  onChange={(e) => setRhythmQuery(e.target.value)}
+                  aria-label="Search arrhythmias"
+                  placeholder="Search rhythms (SVT, JET, Wellens, VF...)"
+                  className="min-h-[34px] w-full rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] py-1 pr-2.5 pl-8 text-xs text-[var(--vp-text)] placeholder:text-[var(--vp-muted)]"
+                />
+              </div>
+
+              <label
+                title="Preserve your custom HR, BP, SpO2, EtCO2 & RR when changing rhythms"
+                className="flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] px-2.5 text-xs font-semibold text-[var(--vp-text)]"
+              >
+                <input
+                  type="checkbox"
+                  checked={keepVitalsOnRhythmChange}
+                  onChange={(e) => setKeepVitalsOnRhythmChange(e.target.checked)}
+                />
+                Keep Vitals
+              </label>
+            </div>
+
+            <div className="flex flex-wrap gap-1 border-b border-[var(--vp-border)] pb-1">
+              <button
+                type="button"
+                onClick={() => setRhythmCat('all')}
+                className={`cursor-pointer border-b-2 px-2 py-1 text-xs font-bold ${
+                  rhythmCat === 'all'
+                    ? 'border-[var(--alnas-cyan)] text-[var(--alnas-cyan-strong)]'
+                    : 'border-transparent text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
+                }`}
+              >
+                All ({RHYTHMS.length})
+              </button>
+              {RHYTHM_CATEGORIES.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => setRhythmCat(c.id)}
+                  className={`cursor-pointer border-b-2 px-2 py-1 text-xs font-bold ${
+                    rhythmCat === c.id
+                      ? 'border-[var(--alnas-cyan)] text-[var(--alnas-cyan-strong)]'
+                      : 'border-transparent text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
+                  }`}
+                >
+                  {c.label}
+                </button>
+              ))}
+            </div>
+
+            {filteredRhythms.length === 0 ? (
+              <div className="rounded-md border border-dashed border-[var(--vp-border)] p-5 text-center text-xs text-[var(--vp-muted)]">
+                No rhythms match &ldquo;{rhythmQuery}&rdquo;. Clear search to view all 32 rhythms.
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                {filteredRhythms.map((r) => {
+                  const active = state.rhythm === r.id;
+                  return (
+                    <button
+                      key={r.id}
+                      type="button"
+                      onClick={() => onSelectRhythm(r.id, keepVitalsOnRhythmChange, transitionSec)}
+                      className={`flex min-h-[54px] cursor-pointer flex-col items-start justify-between rounded-md border p-2 text-left transition ${
+                        active
+                          ? 'border-[var(--alnas-cyan)] bg-[var(--vp-active-bg)] text-[var(--vp-text)]'
+                          : r.shockable
+                          ? 'border-[var(--vp-danger-border)] bg-[var(--vp-danger-bg)] text-[var(--vp-text)] hover:border-[var(--alnas-heart)]'
+                          : 'border-[var(--vp-border)] bg-[var(--vp-ground)] text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]/60'
+                      }`}
+                    >
+                      <div className="flex w-full items-center justify-between gap-1">
+                        <span className="text-xs font-bold leading-tight">{r.shortName}</span>
+                        {r.shockable && (
+                          <span className="rounded bg-[#e11d48]/20 px-1.5 py-0.5 text-xs font-bold text-[var(--vp-danger-text)]">
+                            SHOCK
+                          </span>
+                        )}
+                      </div>
+                      <span className="line-clamp-1 text-xs text-[var(--vp-muted)]">{r.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] p-3 text-xs">
+              <div className="font-bold text-[var(--alnas-cyan-strong)]">{RHYTHM_MAP[state.rhythm].name}</div>
+              <p className="mt-1 leading-relaxed text-[var(--vp-muted)]">{RHYTHM_MAP[state.rhythm].description}</p>
+              <div className="mt-2 rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2.5 py-1.5 text-xs text-[var(--vp-text)]">
+                <strong className="text-[var(--alnas-warm)]">First-Line Action:</strong>{' '}
+                {RHYTHM_MAP[state.rhythm].firstLineAction}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ── TAB 2: WAVEFORM MORPHOLOGY, ELECTROLYTES, ARTIFACTS & FINE VITALS ─ */}
+        {tab === 'vitals' && (
+          <div className="space-y-4">
+            {/* Group A: ECG Morphology, Electrolytes & Clinical Traps */}
+            <div className="space-y-3">
+              <h3 className="text-xs font-bold text-[var(--vp-text-secondary)]">
+                ECG Morphology, Electrolytes &amp; Clinical Traps
+              </h3>
+              <div className="space-y-3 rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] p-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <label className="block text-xs">
+                    <div className="flex justify-between text-[var(--vp-muted)]">
+                      <span>ST-Segment Shift</span>
+                      <strong className="font-mono-num text-[var(--vp-ecg)]">
+                        {state.morphology.stElevationMm > 0 ? '+' : ''}
+                        {state.morphology.stElevationMm.toFixed(1)} mm
+                      </strong>
+                    </div>
+                    <input
+                      type="range"
+                      min={-5}
+                      max={10}
+                      step={0.5}
+                      value={state.morphology.stElevationMm}
+                      onChange={(e) => patchMorph({ stElevationMm: Number(e.target.value) })}
+                      className="vp-slider mt-1.5 w-full"
+                    />
+                  </label>
+
+                  <label className="block text-xs">
+                    <div className="flex justify-between text-[var(--vp-muted)]">
+                      <span>Serum Potassium (K⁺)</span>
+                      <strong className="font-mono-num text-[var(--alnas-warm)]">
+                        {state.morphology.potassium.toFixed(1)} mEq/L
+                      </strong>
+                    </div>
+                    <input
+                      type="range"
+                      min={2.5}
+                      max={9.0}
+                      step={0.1}
+                      value={state.morphology.potassium}
+                      onChange={(e) => {
+                        const kVal = Number(e.target.value);
+                        onPatch({
+                          morphology: { ...state.morphology, potassium: kVal },
+                          labs: { ...state.labs, k: kVal },
+                        });
+                      }}
+                      className="vp-slider mt-1.5 w-full"
+                    />
+                  </label>
+
+                  <label className="block text-xs">
+                    <div className="flex justify-between text-[var(--vp-muted)]">
+                      <span>PR Interval</span>
+                      <strong className="font-mono-num text-[var(--vp-text)]">{state.morphology.prIntervalMs} ms</strong>
+                    </div>
+                    <input
+                      type="range"
+                      min={60}
+                      max={400}
+                      step={10}
+                      value={state.morphology.prIntervalMs}
+                      onChange={(e) => patchMorph({ prIntervalMs: Number(e.target.value) })}
+                      className="vp-slider mt-1.5 w-full"
+                    />
+                  </label>
+
+                  <label className="block text-xs">
+                    <div className="flex justify-between text-[var(--vp-muted)]">
+                      <span>QRS Duration</span>
+                      <strong className="font-mono-num text-[var(--vp-text)]">{state.morphology.qrsWidthMs} ms</strong>
+                    </div>
+                    <input
+                      type="range"
+                      min={60}
+                      max={240}
+                      step={5}
+                      value={state.morphology.qrsWidthMs}
+                      onChange={(e) => patchMorph({ qrsWidthMs: Number(e.target.value) })}
+                      className="vp-slider mt-1.5 w-full"
+                    />
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <label className="block text-xs">
+                    <span className="mb-1 block font-semibold text-[var(--vp-muted)]">STEMI Territory</span>
+                    <select
+                      value={state.morphology.stemiTerritory}
+                      onChange={(e) =>
+                        patchMorph(
+                          {
+                            stemiTerritory: e.target.value as StemiTerritory,
+                            stElevationMm: e.target.value === 'none' ? 0 : Math.max(3.5, state.morphology.stElevationMm),
+                          },
+                          `STEMI Territory → ${e.target.value}`
+                        )
+                      }
+                      className="w-full rounded-md border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2 py-1.5 text-xs text-[var(--vp-text)]"
+                    >
+                      <option value="none">None</option>
+                      <option value="anterior">Anterior (V1–V4)</option>
+                      <option value="inferior">Inferior (II, III, aVF)</option>
+                      <option value="lateral">Lateral (I, aVL, V5–V6)</option>
+                      <option value="septal">Septal (V1–V2)</option>
+                      <option value="posterior">Posterior (V1–V3)</option>
+                    </select>
+                  </label>
+
+                  <label className="block text-xs">
+                    <span className="mb-1 block font-semibold text-[var(--vp-muted)]">PVC Ectopy</span>
+                    <select
+                      value={state.morphology.ectopy}
+                      onChange={(e) => patchMorph({ ectopy: e.target.value as EctopyPattern }, `Ectopy → ${e.target.value}`)}
+                      className="w-full rounded-md border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2 py-1.5 text-xs text-[var(--vp-text)]"
+                    >
+                      <option value="none">None</option>
+                      <option value="occasional">Occasional PVCs</option>
+                      <option value="bigeminy">Ventricular Bigeminy</option>
+                      <option value="trigeminy">Ventricular Trigeminy</option>
+                      <option value="couplets">PVC Couplets</option>
+                    </select>
+                  </label>
+
+                  <label className="block text-xs">
+                    <span className="mb-1 block font-semibold text-[var(--vp-muted)]">ECG Artifacts</span>
+                    <select
+                      value={state.morphology.artifact}
+                      onChange={(e) => patchMorph({ artifact: e.target.value as EcgArtifact }, `Artifact → ${e.target.value}`)}
+                      className="w-full rounded-md border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2 py-1.5 text-xs text-[var(--vp-text)]"
+                    >
+                      <option value="none">Clean Signal</option>
+                      <option value="ac_60hz">60Hz AC Interference</option>
+                      <option value="emg_tremor">Muscle Tremor (EMG)</option>
+                      <option value="baseline_wander">Baseline Wander</option>
+                      <option value="motion_fake_vt">Motion Artifact (Fake VT)</option>
+                      <option value="lead_off">Lead Disconnected</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            {/* Group B: ABP & Capnography Waveform Shapes */}
+            <div className="grid grid-cols-1 gap-2 border-t border-[var(--vp-border)] pt-3 sm:grid-cols-2">
+              <div className="rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] p-2.5">
+                <div className="mb-1.5 text-xs font-bold text-[var(--vp-abp)]">ABP Trace &amp; Pulse State</div>
+                <div className="flex flex-wrap gap-1">
+                  {(['normal', 'poor', 'underdamped', 'overdamped', 'pulseless'] as AbpVariant[]).map((v) => (
+                    <button
+                      key={v}
+                      type="button"
+                      onClick={() => onPatch({ abpVariant: v, pulseless: v === 'pulseless' }, 0, `ABP → ${v}`)}
+                      className={`cursor-pointer rounded border px-2 py-1 text-xs font-semibold capitalize ${
+                        state.abpVariant === v
+                          ? 'border-[var(--alnas-heart)] bg-[var(--vp-danger-bg)] text-[var(--vp-abp)]'
+                          : 'border-[var(--vp-border)] bg-[var(--vp-surface)] text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
+                      }`}
+                    >
+                      {v}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] p-2.5">
+                <div className="mb-1.5 text-xs font-bold text-[var(--vp-etco2)]">Capnography Shape</div>
+                <div className="flex flex-wrap gap-1">
+                  {(
+                    ['normal', 'bronchospasm', 'hypoventilation', 'hyperventilation', 'rebreathing', 'cpr_low', 'apnea'] as CapnoVariant[]
+                  ).map((v) => (
+                    <button
+                      key={v}
+                      type="button"
+                      onClick={() => onPatch({ capnoVariant: v }, 0, `Capnogram → ${v}`)}
+                      className={`cursor-pointer rounded border px-2 py-1 text-xs font-semibold capitalize ${
+                        state.capnoVariant === v
+                          ? 'border-[var(--alnas-warm)] bg-[var(--vp-warn-bg)] text-[var(--vp-etco2)]'
+                          : 'border-[var(--vp-border)] bg-[var(--vp-surface)] text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
+                      }`}
+                    >
+                      {v === 'bronchospasm' ? 'Shark-Fin' : v}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Group C: Expanded Fine Sliders (BP, SpO2, EtCO2, RR, Temp, CVP) */}
+            <div className="space-y-2 border-t border-[var(--vp-border)] pt-3">
+              <h3 className="text-xs font-bold text-[var(--vp-text-secondary)]">Expanded Parameter Sliders</h3>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <ScrubVitalControl
+                  label="Systolic BP"
+                  unit="mmHg"
+                  value={state.sbp}
+                  min={0}
+                  max={300}
+                  bigStep={10}
+                  colorStyle="var(--vp-abp)"
+                  onChange={(val) =>
+                    onPatch(
+                      {
+                        sbp: val,
+                        pulseless: val === 0,
+                        abpVariant: val === 0 ? 'pulseless' : state.abpVariant === 'pulseless' ? 'normal' : state.abpVariant,
+                      },
+                      transitionSec,
+                      `SBP → ${val}`
+                    )
+                  }
+                />
+                <ScrubVitalControl
+                  label="Diastolic BP"
+                  unit="mmHg"
+                  value={state.dbp}
+                  min={0}
+                  max={200}
+                  bigStep={10}
+                  colorStyle="var(--vp-abp)"
+                  onChange={(val) => onPatch({ dbp: val }, transitionSec, `DBP → ${val}`)}
+                />
+                <ScrubVitalControl
+                  label="SpO₂"
+                  unit="%"
+                  value={state.spo2}
+                  min={0}
+                  max={100}
+                  bigStep={5}
+                  colorStyle="var(--vp-spo2)"
+                  onChange={(val) => onPatch({ spo2: val }, transitionSec, `SpO₂ → ${val}%`)}
+                />
+                <ScrubVitalControl
+                  label="CVP"
+                  unit="mmHg"
+                  value={state.cvp}
+                  min={0}
+                  max={35}
+                  bigStep={3}
+                  colorStyle="var(--vp-cvp)"
+                  onChange={(val) => onPatch({ cvp: val }, transitionSec, `CVP → ${val} mmHg`)}
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ── TAB 3: WEIGHT-CALCULATED ACLS / PALS PHARMACOLOGY ───────────── */}
+        {tab === 'drugs' && (
+          <div className="space-y-2.5">
+            {state.profile !== 'adult' && (
+              <div className="rounded-md border border-[var(--alnas-cyan)]/40 bg-[var(--vp-active-bg)] px-3 py-2 text-xs text-[var(--vp-text)]">
+                <strong>PALS Weight-Based Dosing ({state.weightKg} kg):</strong> Doses automatically calculated per kg.
+              </div>
+            )}
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {DRUGS.map((drug) => {
+                const activeDose = getDynamicDrugDose(drug.id, state.weightKg, state.profile !== 'adult');
+                return (
+                  <button
+                    key={drug.id}
+                    type="button"
+                    onClick={() => onGiveDrug(drug.id)}
+                    className="flex cursor-pointer flex-col justify-between rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] p-3 text-left transition hover:border-[var(--alnas-cyan)]"
+                  >
+                    <div className="flex w-full items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[var(--vp-text)]">{drug.name}</span>
+                      <span className="font-mono-num rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-1.5 py-0.5 text-xs font-semibold text-[var(--alnas-cyan-strong)]">
+                        {activeDose}
+                      </span>
+                    </div>
+                    <p className="mt-1.5 text-xs leading-snug text-[var(--vp-muted)]">{drug.summary}</p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* ── TAB 4: ORGANIZED CASES (AL NAS PICU + ADULT ACLS + CUSTOM) ──── */}
+        {tab === 'cases' && (
+          <div className="space-y-4">
+            <div className="space-y-1.5">
+              <h3 className="text-xs font-bold text-[var(--alnas-cyan-strong)]">
+                Al Nas Pediatric Cardiac PICU Cases ({picuCases.length})
+              </h3>
+              {picuCases.map((sc) => (
+                <button
+                  key={sc.id}
+                  type="button"
+                  onClick={() => onApplyScenario(sc.id, transitionSec || sc.transitionSec)}
+                  className="w-full cursor-pointer rounded-md border border-[var(--alnas-cyan)]/35 bg-[var(--vp-active-bg)] p-3 text-left transition hover:border-[var(--alnas-cyan)]"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[var(--vp-text)]">{sc.name}</span>
+                    <span className="shrink-0 rounded bg-[var(--vp-surface)] px-2 py-0.5 text-xs font-bold text-[var(--alnas-cyan-strong)]">
+                      {sc.category}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs leading-snug text-[var(--vp-muted)]">{sc.brief}</p>
+                </button>
+              ))}
+            </div>
+
+            <div className="space-y-1.5 border-t border-[var(--vp-border)] pt-3">
+              <h3 className="text-xs font-bold text-[var(--vp-text-secondary)]">
+                Adult ACLS &amp; Critical Care Cases ({adultCases.length})
+              </h3>
+              {adultCases.map((sc) => (
+                <button
+                  key={sc.id}
+                  type="button"
+                  onClick={() => onApplyScenario(sc.id, transitionSec || sc.transitionSec)}
+                  className="w-full cursor-pointer rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] p-3 text-left transition hover:border-[var(--alnas-cyan)]"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[var(--vp-text)]">{sc.name}</span>
+                    <span className="shrink-0 rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2 py-0.5 text-xs font-semibold text-[var(--vp-muted)]">
+                      {sc.category}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs leading-snug text-[var(--vp-muted)]">{sc.brief}</p>
+                </button>
+              ))}
+            </div>
+
+            <div className="rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] p-3">
+              <div className="mb-2 flex items-center justify-between">
+                <h3 className="text-xs font-bold text-[var(--vp-text)]">Saved Custom Presets &amp; Scripts</h3>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={exportPresets}
+                    disabled={customPresets.length === 0}
+                    className="flex min-h-[28px] cursor-pointer items-center gap-1 rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2 text-xs font-semibold text-[var(--vp-text)] disabled:opacity-40"
+                  >
+                    <Download className="h-3 w-3" /> Export
+                  </button>
+                  <label className="flex min-h-[28px] cursor-pointer items-center gap-1 rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2 text-xs font-semibold text-[var(--vp-text)]">
+                    <Upload className="h-3 w-3" /> Import
+                    <input type="file" accept=".json" onChange={importPresets} className="hidden" />
+                  </label>
+                </div>
+              </div>
+
+              {importError && <p className="mb-2 text-xs font-semibold text-[var(--alnas-heart)]">{importError}</p>}
+
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  aria-label="Custom preset name"
+                  value={presetName}
+                  onChange={(e) => setPresetName(e.target.value)}
+                  placeholder="Save snapshot (e.g. Step 2: SVT 400 BPM)..."
+                  className="flex-1 rounded-md border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2.5 py-1.5 text-xs text-[var(--vp-text)] placeholder:text-[var(--vp-muted)]"
+                />
+                <button
+                  type="button"
+                  onClick={savePreset}
+                  className="flex cursor-pointer items-center gap-1 rounded-md bg-[#005a9c] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#0077b6]"
+                >
+                  <BookmarkPlus className="h-3.5 w-3.5" /> Save
+                </button>
+              </div>
+
+              {customPresets.length > 0 && (
+                <div className="mt-2.5 space-y-1.5">
+                  {customPresets.map((p) => (
+                    <div
+                      key={p.id}
+                      className="flex items-center justify-between rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2.5 py-1.5 text-xs"
+                    >
+                      <span className="truncate font-semibold text-[var(--vp-text)]">{p.name}</span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => onPatch(p.state, transitionSec, `Preset: ${p.name}`)}
+                          className="flex cursor-pointer items-center gap-1 rounded border border-[var(--alnas-cyan)]/50 bg-[var(--vp-active-bg)] px-2 py-0.5 text-xs font-bold text-[var(--alnas-cyan-strong)]"
+                        >
+                          <Play className="h-3 w-3" /> Load
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deletePreset(p.id)}
+                          aria-label={`Delete preset ${p.name}`}
+                          className="cursor-pointer rounded p-1 text-[var(--vp-muted)] hover:text-[var(--alnas-heart)]"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ── TAB 5: REMOTE SCREEN CONTROL, MULTI-LEAD, SENSORS & CUES ─────── */}
+        {tab === 'screen' && (
+          <div className="space-y-4">
+            {/* 1. Remote Push to Student Monitor Screen */}
+            <div className="rounded-md border border-[var(--alnas-cyan)]/40 bg-[var(--vp-active-bg)] p-3">
+              <div className="mb-2 flex items-center justify-between">
+                <h3 className="flex items-center gap-1.5 text-xs font-bold text-[var(--alnas-cyan-strong)]">
+                  <Cast className="h-3.5 w-3.5" /> Push View to Connected Monitor Screen
+                </h3>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onPatch(
+                      { remoteTrendsOpen: !state.remoteTrendsOpen },
+                      0,
+                      `Monitor Trends ${!state.remoteTrendsOpen ? 'Shown' : 'Hidden'}`
+                    )
+                  }
+                  aria-pressed={state.remoteTrendsOpen}
+                  className={`flex min-h-[28px] cursor-pointer items-center gap-1 rounded border px-2 text-xs font-bold ${
+                    state.remoteTrendsOpen
+                      ? 'border-[var(--alnas-cyan)] bg-[var(--vp-surface)] text-[var(--alnas-cyan-strong)]'
+                      : 'border-[var(--vp-border)] bg-[var(--vp-surface)] text-[var(--vp-muted)]'
+                  }`}
+                >
+                  <TrendingUp className="h-3 w-3" /> Trends {state.remoteTrendsOpen ? 'ON' : 'OFF'}
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                {(
+                  [
+                    { id: 'none', label: 'Bedside Monitor', icon: Monitor },
+                    { id: '12lead', label: '12-Lead ECG', icon: FileSpreadsheet },
+                    { id: 'ventilator', label: 'ICU Ventilator', icon: Wind },
+                    { id: 'labs', label: 'ABG & Labs', icon: FlaskConical },
+                  ] as { id: RemoteOverlayId; label: string; icon: React.ComponentType<{ className?: string }> }[]
+                ).map(({ id, label, icon: Icon }) => {
+                  const active = (state.remoteOverlay || 'none') === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => pushRemoteOverlay(id)}
+                      aria-pressed={active}
+                      className={`flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-md border px-2 text-xs font-bold transition ${
+                        active
+                          ? 'border-[var(--alnas-cyan)] bg-[#005a9c] text-white'
+                          : 'border-[var(--vp-border)] bg-[var(--vp-surface)] text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]'
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                      <span className="truncate">{label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 2. Broadcast Live Clinical Cue Banner to Student Monitor */}
+            <div className="rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] p-3">
+              <div className="mb-2 flex items-center justify-between">
+                <h3 className="flex items-center gap-1.5 text-xs font-bold text-[var(--vp-text)]">
+                  <MessageSquare className="h-3.5 w-3.5 text-[var(--alnas-cyan)]" /> Project Clinical Cue on Monitor
+                </h3>
+                {state.remoteCue && (
+                  <button
+                    type="button"
+                    onClick={() => sendClinicalCue('')}
+                    className="flex cursor-pointer items-center gap-0.5 text-xs font-bold text-[var(--alnas-heart)]"
+                  >
+                    <X className="h-3.5 w-3.5" /> Clear Banner
+                  </button>
+                )}
+              </div>
+
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  aria-label="Clinical scenario cue message"
+                  value={cueDraft}
+                  onChange={(e) => setCueDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && cueDraft.trim()) sendClinicalCue(cueDraft);
+                  }}
+                  placeholder="Type scenario prompt to display on screen..."
+                  className="flex-1 rounded-md border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2.5 py-1.5 text-xs text-[var(--vp-text)] placeholder:text-[var(--vp-muted)]"
+                />
+                <button
+                  type="button"
+                  onClick={() => sendClinicalCue(cueDraft)}
+                  disabled={!cueDraft.trim()}
+                  className="cursor-pointer rounded-md bg-[#005a9c] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#0077b6] disabled:opacity-40"
+                >
+                  Send
+                </button>
+              </div>
+
+              <div className="mt-2 flex flex-wrap gap-1">
+                {QUICK_CLINICAL_CUES.map((cue) => (
+                  <button
+                    key={cue}
+                    type="button"
+                    onClick={() => sendClinicalCue(cue)}
+                    className="cursor-pointer rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2 py-1 text-left text-xs text-[var(--vp-muted)] hover:border-[var(--alnas-cyan)] hover:text-[var(--vp-text)]"
+                  >
+                    {cue}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* 3. Multi-Lead ECG Display Mode + Lead / Sweep / Gain */}
+            <div className="rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] p-3 space-y-3">
+              <div>
+                <h3 className="mb-1.5 text-xs font-bold text-[var(--vp-text)]">Simultaneous Multi-Lead ECG Display</h3>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { id: 'single', label: '1-Lead (5-Wave)' },
+                      { id: 'dual_ii_v1', label: '2-Lead (II + V1)' },
+                      { id: 'triple_ii_v1_v5', label: '3-Lead (II + V1 + V5)' },
+                    ] as { id: EcgDisplayMode; label: string }[]
+                  ).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => patchMorph({ displayMode: m.id }, `ECG Display → ${m.label}`)}
+                      className={`min-h-[38px] cursor-pointer rounded-md border px-2 text-xs font-bold transition ${
+                        (state.morphology.displayMode || 'single') === m.id
+                          ? 'border-[var(--alnas-cyan)] bg-[var(--vp-active-bg)] text-[var(--alnas-cyan-strong)]'
+                          : 'border-[var(--vp-border)] bg-[var(--vp-surface)] text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <div className="mb-1.5 text-xs font-semibold text-[var(--vp-muted)]">Single-Lead / Sweep / Gain</div>
+                  <div className="flex flex-wrap gap-1">
+                    {(['II', 'I', 'III', 'V1', 'V5', 'aVR'] as const).map((ld) => (
+                      <button
+                        key={ld}
+                        type="button"
+                        onClick={() => patchMorph({ leadView: ld, displayMode: 'single' }, `Lead → ${ld}`)}
+                        className={`cursor-pointer rounded border px-2 py-1 text-xs font-bold ${
+                          state.morphology.leadView === ld && (state.morphology.displayMode || 'single') === 'single'
+                            ? 'border-[var(--alnas-cyan)] bg-[var(--vp-active-bg)] text-[var(--alnas-cyan-strong)]'
+                            : 'border-[var(--vp-border)] bg-[var(--vp-surface)] text-[var(--vp-muted)]'
+                        }`}
+                      >
+                        {ld}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => patchMorph({ sweepSpeedMmS: state.morphology.sweepSpeedMmS === 25 ? 50 : 25 })}
+                      className="cursor-pointer rounded border border-[var(--vp-border)] bg-[var(--vp-raised)] px-2 py-1 text-xs font-bold text-[var(--alnas-cyan-strong)]"
+                    >
+                      {state.morphology.sweepSpeedMmS} mm/s
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        patchMorph({
+                          gainMmMv: state.morphology.gainMmMv === 5 ? 10 : state.morphology.gainMmMv === 10 ? 20 : 5,
+                        })
+                      }
+                      className="cursor-pointer rounded border border-[var(--vp-border)] bg-[var(--vp-raised)] px-2 py-1 text-xs font-bold text-[var(--alnas-warm)]"
+                    >
+                      {state.morphology.gainMmMv} mm/mV
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-col justify-between gap-2">
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onPatch({ hideRhythmBanner: !state.hideRhythmBanner }, 0, 'Toggled Blind OSCE')}
+                      className={`flex min-h-[36px] flex-1 cursor-pointer items-center justify-center gap-1 rounded-md border px-2 text-xs font-bold ${
+                        state.hideRhythmBanner
+                          ? 'border-[var(--alnas-warm)] bg-[var(--vp-warn-bg)] text-[var(--alnas-warm)]'
+                          : 'border-[var(--vp-border)] bg-[var(--vp-surface)] text-[var(--vp-text)]'
+                      }`}
+                    >
+                      {state.hideRhythmBanner ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                      {state.hideRhythmBanner ? 'OSCE Blind ON' : 'Blind OSCE'}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onPatch({ alarmsMuted: !state.alarmsMuted }, 0, 'Toggled Monitor Alarm Silence')}
+                      className={`flex min-h-[36px] cursor-pointer items-center justify-center gap-1 rounded-md border px-2.5 text-xs font-bold ${
+                        state.alarmsMuted
+                          ? 'border-[var(--alnas-warm)] bg-[var(--vp-warn-bg)] text-[var(--alnas-warm)]'
+                          : 'border-[var(--vp-border)] bg-[var(--vp-surface)] text-[var(--vp-text)]'
+                      }`}
+                    >
+                      <BellOff className="h-3.5 w-3.5" />
+                      {state.alarmsMuted ? 'Muted' : 'Mute'}
+                    </button>
+                  </div>
+
+                  <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--vp-text)]">
+                    <input
+                      type="checkbox"
+                      checked={state.defib.autoConvertOnShock}
+                      onChange={(e) => onPatch({ defib: { ...state.defib, autoConvertOnShock: e.target.checked } })}
+                    />
+                    Auto-convert shockable rhythms on Defib
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            {/* 4. Progressive Sensor Attachment (SimMon) */}
+            <div className="rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] p-3">
+              <div className="mb-2 flex items-center justify-between">
+                <h3 className="text-xs font-bold text-[var(--vp-text)]">Progressive Sensors (SimMon)</h3>
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onPatch({
+                        sensors: { ecg: true, spo2: true, abp: true, nibp: true, etco2: true, resp: true, temp: true, cvp: true },
+                      })
+                    }
+                    className="cursor-pointer rounded border border-[var(--alnas-emerald)]/50 bg-[var(--vp-ok-bg)] px-2 py-0.5 text-xs font-semibold text-[var(--alnas-emerald)]"
+                  >
+                    Attach All
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onPatch({
+                        sensors: { ecg: false, spo2: false, abp: false, nibp: false, etco2: false, resp: false, temp: false, cvp: false },
+                      })
+                    }
+                    className="cursor-pointer rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2 py-0.5 text-xs font-semibold text-[var(--vp-muted)]"
+                  >
+                    Detach All
+                  </button>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                {(Object.keys(state.sensors) as (keyof PatientState['sensors'])[]).map((key) => {
+                  const on = state.sensors[key];
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() =>
+                        onPatch(
+                          { sensors: { ...state.sensors, [key]: !on } },
+                          0,
+                          `Sensor ${key.toUpperCase()} ${!on ? 'Attached' : 'Detached'}`
+                        )
+                      }
+                      className={`min-h-[38px] cursor-pointer rounded-md border text-xs font-bold uppercase transition ${
+                        on
+                          ? 'border-[var(--alnas-cyan)] bg-[var(--vp-active-bg)] text-[var(--alnas-cyan-strong)]'
+                          : 'border-[var(--vp-border)] bg-[var(--vp-surface)] text-[var(--vp-muted)]'
+                      }`}
+                    >
+                      {key} {on ? '●' : '○'}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 5. Monitor Hardware Skins */}
+            <div className="rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] p-3">
+              <h3 className="mb-2 text-xs font-bold text-[var(--vp-text)]">Monitor Hardware Skin</h3>
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                {(
+                  [
+                    { id: 'alnas', label: 'Al Nas Cardiac' },
+                    { id: 'philips', label: 'Philips' },
+                    { id: 'mindray', label: 'Mindray' },
+                    { id: 'zoll', label: 'Zoll Defib' },
+                  ] as { id: MonitorSkin; label: string }[]
+                ).map((sk) => (
+                  <button
+                    key={sk.id}
+                    type="button"
+                    onClick={() => onPatch({ skin: sk.id }, 0, `Skin → ${sk.label}`)}
+                    className={`min-h-[40px] cursor-pointer rounded-md border px-2 text-xs font-bold transition ${
+                      state.skin === sk.id
+                        ? 'border-[var(--alnas-cyan)] bg-[var(--vp-active-bg)] text-[var(--alnas-cyan-strong)]'
+                        : 'border-[var(--vp-border)] bg-[var(--vp-surface)] text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
+                    }`}
+                  >
+                    {sk.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+};

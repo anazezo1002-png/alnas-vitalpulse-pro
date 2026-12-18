@@ -1,0 +1,225 @@
+/**
+ * Dual-Device Wi-Fi / Mobile Hotspot QR Pairing & Classroom Sync Modal (Day & Night Adaptive).
+ */
+import React, { useEffect, useState } from 'react';
+import QRCode from 'qrcode';
+import { Check, Copy, Info, Monitor, QrCode, Smartphone, Users, Wifi } from 'lucide-react';
+import type { RoomRoster, ViewMode } from '../types/monitor';
+import type { NetworkInfo, SyncStatus } from '../sync/useRoomSync';
+import { ClinicalDialog } from './ui/ClinicalDialog';
+
+interface SyncPairModalProps {
+  open: boolean;
+  roomCode: string;
+  onChangeRoomCode: (code: string) => void;
+  roster: RoomRoster;
+  syncStatus: SyncStatus;
+  networkInfo: NetworkInfo | null;
+  buildPairUrl: (targetMode: ViewMode) => string;
+  onClose: () => void;
+}
+
+export const SyncPairModal: React.FC<SyncPairModalProps> = ({
+  open,
+  roomCode,
+  onChangeRoomCode,
+  roster,
+  syncStatus,
+  networkInfo,
+  buildPairUrl,
+  onClose,
+}) => {
+  const [targetRole, setTargetRole] = useState<'controller' | 'monitor'>('controller');
+  const [qrDataUrl, setQrDataUrl] = useState<string>('');
+  const [joinInput, setJoinInput] = useState(roomCode);
+  const [copied, setCopied] = useState(false);
+
+  const pairUrl = buildPairUrl(targetRole);
+
+  useEffect(() => {
+    setJoinInput(roomCode);
+  }, [roomCode]);
+
+  useEffect(() => {
+    if (!open) return;
+    QRCode.toDataURL(pairUrl, {
+      width: 220,
+      margin: 2,
+      color: { dark: '#080b11', light: '#ffffff' },
+    })
+      .then(setQrDataUrl)
+      .catch(() => setQrDataUrl(''));
+  }, [open, pairUrl]);
+
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(pairUrl);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Clipboard blocked
+    }
+  };
+
+  return (
+    <ClinicalDialog
+      open={open}
+      onClose={onClose}
+      maxWidthClass="w-[min(740px,96dvw)]"
+      icon={<QrCode className="h-5 w-5 text-[var(--alnas-cyan)]" />}
+      title="Dual-Device Wi-Fi / Hotspot Pairing & Classroom Sync"
+      subtitle="Scan QR on Android or iPhone to control this monitor live (<15 ms) — works 100% offline on Hotspot"
+    >
+      <div className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-12">
+        <div className="flex flex-col items-center justify-center rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] p-4 sm:col-span-5">
+          <div className="mb-3 grid w-full grid-cols-2 border-b border-[var(--vp-border)]">
+            <button
+              type="button"
+              onClick={() => setTargetRole('controller')}
+              className={`flex cursor-pointer items-center justify-center gap-1.5 border-b-2 py-2 text-xs font-bold transition ${
+                targetRole === 'controller'
+                  ? 'border-[var(--alnas-cyan)] text-[var(--alnas-cyan-strong)]'
+                  : 'border-transparent text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
+              }`}
+            >
+              <Smartphone className="h-3.5 w-3.5" /> Phone Remote
+            </button>
+            <button
+              type="button"
+              onClick={() => setTargetRole('monitor')}
+              className={`flex cursor-pointer items-center justify-center gap-1.5 border-b-2 py-2 text-xs font-bold transition ${
+                targetRole === 'monitor'
+                  ? 'border-[var(--alnas-cyan)] text-[var(--alnas-cyan-strong)]'
+                  : 'border-transparent text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
+              }`}
+            >
+              <Monitor className="h-3.5 w-3.5" /> Student Screen
+            </button>
+          </div>
+
+          {qrDataUrl ? (
+            <img
+              src={qrDataUrl}
+              alt="QR Code to pair phone with Al Nas VitalPulse monitor"
+              className="h-48 w-48 rounded-md border border-[var(--vp-border)] bg-white p-1.5"
+            />
+          ) : (
+            <div className="flex h-48 w-48 items-center justify-center rounded-md bg-[var(--vp-surface)] text-xs text-[var(--vp-muted)]">
+              Generating QR...
+            </div>
+          )}
+
+          <div className="mt-3 text-center">
+            <div className="font-mono-num text-base font-extrabold text-[var(--alnas-cyan-strong)]">
+              ROOM {roomCode}
+            </div>
+            <div className="mt-0.5 text-xs text-[var(--vp-muted)]">
+              {targetRole === 'controller'
+                ? 'Opens Mobile Instructor Remote'
+                : 'Opens Fullscreen Bedside Monitor (1-to-Many)'}
+            </div>
+          </div>
+        </div>
+
+        <div className="space-y-3 sm:col-span-7">
+          <div className="flex items-center justify-between rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] px-3 py-2.5 text-xs">
+            <div className="flex items-center gap-2">
+              <Wifi
+                className={`h-4 w-4 ${
+                  syncStatus === 'connected' ? 'text-[var(--alnas-emerald)]' : 'text-[var(--alnas-warm)]'
+                }`}
+              />
+              <span className="font-bold text-[var(--vp-text)]">
+                {syncStatus === 'connected' ? 'WebSocket Sync Active' : 'Local Multi-Tab Sync'}
+              </span>
+            </div>
+            <div className="font-mono-num flex items-center gap-1.5 text-xs text-[var(--alnas-cyan-strong)]">
+              <Users className="h-3.5 w-3.5" />
+              <span>{roster.total} device(s)</span>
+              <span className="text-[var(--vp-muted)]">
+                ({roster.monitors}M / {roster.controllers}C)
+              </span>
+            </div>
+          </div>
+
+          <div className="space-y-2 rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] p-3">
+            <label htmlFor="vp-pair-url" className="block text-xs font-semibold text-[var(--vp-muted)]">
+              Direct Pairing URL (Same Wi-Fi or Phone Hotspot)
+            </label>
+            <div className="flex gap-1.5">
+              <input
+                id="vp-pair-url"
+                type="text"
+                readOnly
+                value={pairUrl}
+                className="font-mono-num flex-1 rounded-md border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2.5 py-2 text-xs text-[var(--alnas-cyan-strong)]"
+              />
+              <button
+                type="button"
+                onClick={copyLink}
+                aria-label="Copy pairing URL"
+                className="flex min-h-[36px] min-w-[38px] cursor-pointer items-center justify-center rounded-md border border-[var(--vp-border)] bg-[var(--vp-raised)] text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"
+              >
+                {copied ? <Check className="h-4 w-4 text-[var(--alnas-emerald)]" /> : <Copy className="h-4 w-4" />}
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <a
+                href={`/?mode=monitor&room=${roomCode}`}
+                target="_blank"
+                rel="noreferrer"
+                className="flex min-h-[36px] items-center justify-center rounded-md border border-[var(--vp-border)] bg-[var(--vp-surface)] text-xs font-semibold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"
+              >
+                Open Monitor Tab ↗
+              </a>
+              <a
+                href={`/?mode=controller&room=${roomCode}`}
+                target="_blank"
+                rel="noreferrer"
+                className="flex min-h-[36px] items-center justify-center rounded-md border border-[var(--vp-border)] bg-[var(--vp-surface)] text-xs font-semibold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"
+              >
+                Open Remote Tab ↗
+              </a>
+            </div>
+          </div>
+
+          <div className="rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] p-3">
+            <label htmlFor="vp-room-code" className="mb-1.5 block text-xs font-semibold text-[var(--vp-muted)]">
+              Switch or Join Room Code
+            </label>
+            <div className="flex gap-2">
+              <input
+                id="vp-room-code"
+                type="text"
+                value={joinInput}
+                maxLength={8}
+                onChange={(e) => setJoinInput(e.target.value.toUpperCase())}
+                className="font-mono-num flex-1 rounded-md border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2.5 py-1.5 text-sm font-bold text-[var(--vp-text)] uppercase"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  if (joinInput.trim()) onChangeRoomCode(joinInput.trim());
+                }}
+                className="min-h-[36px] cursor-pointer rounded-md bg-[#005a9c] px-4 text-xs font-bold text-white hover:bg-[#0077b6]"
+              >
+                Join Room
+              </button>
+            </div>
+          </div>
+
+          <div className="rounded-md border border-[var(--alnas-cyan)]/40 bg-[var(--vp-active-bg)] p-3 text-xs leading-relaxed text-[var(--vp-text)]">
+            <div className="mb-1 flex items-center gap-1.5 font-bold text-[var(--alnas-cyan-strong)]">
+              <Info className="h-4 w-4 shrink-0" />
+              Zero-Internet Offline Pairing (Hotspot &amp; Classroom Mode)
+            </div>
+            <p className="text-[var(--vp-muted)]">
+              Connect both devices to the same Wi-Fi or your phone&apos;s <strong className="text-[var(--vp-text)]">Personal Hotspot</strong> (zero mobile data required, supports Android, iPhone, and up to 50 student monitors). Active LAN IP:{' '}
+              <code className="font-mono-num text-[var(--alnas-cyan-strong)]">{networkInfo?.primaryIp || 'localhost'}</code>.
+            </p>
+          </div>
+        </div>
+      </div>
+    </ClinicalDialog>
+  );
+};

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <rect width="64" height="64" rx="14" fill="#0A1220"/>
+  <!-- Left caring hand / humanity arc (Al Nas Deep Medical Blue) -->
+  <path d="M12 31C11 43 20 52 31 54C24 49 20 42 20 33C20 26 23 20 28 16C18 17 12.6 23.5 12 31Z" fill="#005A9C"/>
+  <!-- Right caring hand / life arc (Al Nas Clinical Cyan + Healing Green base) -->
+  <path d="M52 31C53 43 44 52 33 54C40 49 44 42 44 33C44 26 41 20 36 16C46 17 51.4 23.5 52 31Z" fill="#00A3E0"/>
+  <!-- Healing hope foundation arc -->
+  <path d="M22 52.5C25.2 54.4 28.5 55.5 32 55.8C35.5 55.5 38.8 54.4 42 52.5C38.6 52.2 35.3 51.4 32 50C28.7 51.4 25.4 52.2 22 52.5Z" fill="#16A34A"/>
+  <!-- Central living heart (Al Nas Humanitarian Heart Crimson) -->
+  <path d="M32 45.5C32 45.5 19.5 37.5 19.5 27.2C19.5 22.8 22.8 19.5 26.8 19.5C29.4 19.5 31.1 21 32 22.6C32.9 21 34.6 19.5 37.2 19.5C41.2 19.5 44.5 22.8 44.5 27.2C44.5 37.5 32 45.5 32 45.5Z" fill="#E11D48"/>
+  <!-- Crisp embedded QRS life pulse -->
+  <path d="M21 30H26.2L28.5 24.5L31.4 36.2L34.4 26.2L36.5 30H43" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
