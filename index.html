@@ -24,12 +24,31 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700;800&family=Public+Sans:wght@400;500;600;700&display=swap"
       rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;700;800&family=Public+Sans:wght@400;500;600;700&display=swap"
+      media="print"
+      onload="this.media='all'"
     />
+    <noscript>
+      <link
+        rel="stylesheet"
+        href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;700;800&family=Public+Sans:wght@400;500;600;700&display=swap"
+      />
+    </noscript>
   </head>
   <body class="antialiased">
-    <div id="root"></div>
+    <div id="root">
+      <div style="display:flex;height:100dvh;align-items:center;justify-content:center;font-family:system-ui,-apple-system,sans-serif;font-size:14px;font-weight:600;opacity:0.75;">
+        Loading Al Nas VitalPulse Pro…
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
+    <script>
+      if ('serviceWorker' in navigator && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
+        window.addEventListener('load', function () {
+          navigator.serviceWorker.register('./sw.js').catch(function () {});
+        });
+      }
+    </script>
   </body>
 </html>

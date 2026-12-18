@@ -1,13 +1,13 @@
 /**
- * Hybrid Real-Time Dual-Device Sync Hook:
- * 1. Local LAN / Hotspot Node WebSocket (`/ws`) when running on a local or Node backend (works 100% offline).
- * 2. Automatic Cloud Secure WebSocket (MQTT-over-WSS via EMQX with HiveMQ failover) when hosted on static CDNs
- *    like GitHub Pages — 100% free, zero cold-start sleep, works across any 4G/5G/Wi-Fi device worldwide.
- * 3. Same-origin BroadcastChannel fallback for zero-latency multi-tab testing on one machine.
+ * Ultra-Fast Hybrid Real-Time Dual-Device Sync Hook (~2.5 KB zero-dependency Cloud WSS + LAN WS):
+ * 1. On localhost / private LAN IPs: probes `/api/network-info` and uses local LAN WebSocket (`/ws`) — 100% offline capable.
+ * 2. On public cloud domains (GitHub Pages, etc.): skips local probe immediately (0 ms delay) and connects directly
+ *    to Cloud MQTT-over-WSS (HiveMQ primary ~1s, EMQX failover) via TinyMqttWsClient.
+ * 3. Same-origin BroadcastChannel fallback for zero-latency multi-tab testing.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import mqtt, { type MqttClient } from 'mqtt';
 import type { PatientState, RoomRoster, ViewMode } from '../types/monitor';
+import { TinyMqttWsClient } from './tinyMqttWs';
 
 export interface NetworkInfo {
   primaryIp: string;
@@ -26,14 +26,27 @@ interface UseRoomSyncOptions {
   onRemoteAction: (action: string, payload: unknown) => void;
 }
 
+// HiveMQ Europe cluster is fastest (~1s) and most reliable; EMQX serves as automatic failover.
 const CLOUD_WSS_BROKERS = [
-  'wss://broker.emqx.io:8084/mqtt',
   'wss://broker.hivemq.com:8884/mqtt',
+  'wss://broker.emqx.io:8084/mqtt',
 ] as const;
 
 const ALLOWED_OVERLAYS = new Set(['none', '12lead', 'ventilator', 'labs']);
 const ALLOWED_ROLES = new Set<ViewMode>(['studio', 'monitor', 'controller']);
 const ROOM_TOPIC_PREFIX = 'alnas-vp-v1/room';
+
+function isPrivateNetworkHost(): boolean {
+  if (typeof window === 'undefined') return true;
+  const h = window.location.hostname;
+  return (
+    h === 'localhost' ||
+    h === '127.0.0.1' ||
+    /^192\.168\./.test(h) ||
+    /^10\./.test(h) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(h)
+  );
+}
 
 export function generateRoomCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -64,7 +77,11 @@ function isSafeRemoteState(candidate: unknown): candidate is PatientState {
   return true;
 }
 
-function makeRoster(roomCode: string, selfRole: ViewMode, peers: Map<string, { role: ViewMode; lastSeen: number }>): RoomRoster {
+function makeRoster(
+  roomCode: string,
+  selfRole: ViewMode,
+  peers: Map<string, { role: ViewMode; lastSeen: number }>
+): RoomRoster {
   let monitors = selfRole === 'monitor' ? 1 : 0;
   let controllers = selfRole === 'controller' ? 1 : 0;
   let studios = selfRole === 'studio' ? 1 : 0;
@@ -94,8 +111,9 @@ export function useRoomSync({
   onRemoteState,
   onRemoteAction,
 }: UseRoomSyncOptions) {
+  const isPrivate = isPrivateNetworkHost();
   const [status, setStatus] = useState<SyncStatus>('connecting');
-  const [transport, setTransport] = useState<SyncTransport>('local-tab');
+  const [transport, setTransport] = useState<SyncTransport>(isPrivate ? 'local-tab' : 'cloud-wss');
   const [roster, setRoster] = useState<RoomRoster>({
     roomCode,
     total: 1,
@@ -104,12 +122,13 @@ export function useRoomSync({
     studios: role === 'studio' ? 1 : 0,
   });
   const [networkInfo, setNetworkInfo] = useState<NetworkInfo | null>(null);
-  const [backendChecked, setBackendChecked] = useState(false);
+  // Skip slow /api/network-info probe completely on public cloud hosts (0 ms startup delay!)
+  const [backendChecked, setBackendChecked] = useState(!isPrivate);
   const [hasLanBackend, setHasLanBackend] = useState(false);
 
   const clientIdRef = useRef(`vp_${Math.random().toString(36).slice(2, 10)}`);
   const wsRef = useRef<WebSocket | null>(null);
-  const mqttRef = useRef<MqttClient | null>(null);
+  const mqttRef = useRef<TinyMqttWsClient | null>(null);
   const bcRef = useRef<BroadcastChannel | null>(null);
   const peersRef = useRef<Map<string, { role: ViewMode; lastSeen: number }>>(new Map());
 
@@ -120,11 +139,12 @@ export function useRoomSync({
   onRemoteActionRef.current = onRemoteAction;
   getCurrentStateRef.current = getCurrentState;
 
-  // 1. Detect whether a local/Node sync server is present (serves /api/network-info) vs static CDN (GitHub Pages)
+  // 1. Only probe /api/network-info on localhost / private LAN IPs
   useEffect(() => {
+    if (!isPrivate) return;
     let active = true;
     const ctrl = new AbortController();
-    const timer = window.setTimeout(() => ctrl.abort(), 1600);
+    const timer = window.setTimeout(() => ctrl.abort(), 1200);
 
     fetch('./api/network-info', { signal: ctrl.signal })
       .then((r) => {
@@ -157,9 +177,9 @@ export function useRoomSync({
       ctrl.abort();
       window.clearTimeout(timer);
     };
-  }, []);
+  }, [isPrivate]);
 
-  // 2. Connect active transport (Same-Origin BroadcastChannel + either LAN /ws OR Cloud MQTT-over-WSS)
+  // 2. Connect active transport immediately (BroadcastChannel + LAN /ws OR Cloud TinyMqttWsClient)
   useEffect(() => {
     if (!backendChecked) return;
 
@@ -171,7 +191,6 @@ export function useRoomSync({
     peersRef.current.clear();
     setRoster(makeRoster(roomCode, role, peersRef.current));
 
-    // Same-origin BroadcastChannel (zero-latency multi-tab fallback on same device)
     if (typeof BroadcastChannel !== 'undefined') {
       const bc = new BroadcastChannel(`vitalpulse-room-${roomCode}`);
       bc.onmessage = (ev) => {
@@ -196,145 +215,125 @@ export function useRoomSync({
 
       setStatus('connecting');
       let openedOnce = false;
-      let switchedBroker = false;
+      let retryScheduled = false;
 
-      const client = mqtt.connect(brokerUrl, {
+      const scheduleNext = (nextIdx: number, delayMs: number) => {
+        if (disposed || retryScheduled) return;
+        retryScheduled = true;
+        if (presenceTimer !== null) {
+          window.clearInterval(presenceTimer);
+          presenceTimer = null;
+        }
+        setStatus('local-only');
+        reconnectTimer = window.setTimeout(() => connectCloudMqtt(nextIdx), delayMs);
+      };
+
+      const client = new TinyMqttWsClient(brokerUrl, {
         clientId: `${clientId}_${Date.now().toString(36).slice(-4)}`,
-        clean: true,
-        connectTimeout: 12_000,
-        keepalive: 25,
-        reconnectPeriod: 3500,
+        keepaliveSec: 25,
+        connectTimeoutMs: 6000,
         will: {
           topic: presenceTopic,
           payload: JSON.stringify({ type: 'leave', senderId: clientId, role }),
-          qos: 0,
-          retain: false,
+        },
+        onConnect: () => {
+          if (disposed) return;
+          openedOnce = true;
+          const publishPresence = (needState = false) => {
+            client.publish(
+              presenceTopic,
+              JSON.stringify({ type: 'presence', senderId: clientId, role, needState, ts: Date.now() })
+            );
+          };
+          client.subscribe([stateTopic, actionTopic, presenceTopic], () => {
+            if (disposed) return;
+            setStatus('connected');
+            setTransport('cloud-wss');
+            publishPresence(true);
+          });
+          if (presenceTimer !== null) window.clearInterval(presenceTimer);
+          presenceTimer = window.setInterval(() => {
+            publishPresence(false);
+            setRoster(makeRoster(roomCode, role, peersRef.current));
+          }, 10_000);
+        },
+        onMessage: (topic, rawText) => {
+          if (disposed || rawText.length > 64 * 1024) return;
+          let msg: Record<string, unknown>;
+          try {
+            msg = JSON.parse(rawText);
+          } catch {
+            return;
+          }
+          if (!msg || typeof msg !== 'object' || msg.senderId === clientId) return;
+          const senderId = typeof msg.senderId === 'string' ? msg.senderId.slice(0, 32) : '';
+          const senderRole: ViewMode =
+            typeof msg.role === 'string' && ALLOWED_ROLES.has(msg.role as ViewMode)
+              ? (msg.role as ViewMode)
+              : 'studio';
+
+          if (topic === presenceTopic) {
+            if (msg.type === 'leave' && senderId) {
+              peersRef.current.delete(senderId);
+              setRoster(makeRoster(roomCode, role, peersRef.current));
+              return;
+            }
+            if (msg.type === 'presence' && senderId) {
+              const isNewPeer = !peersRef.current.has(senderId);
+              peersRef.current.set(senderId, { role: senderRole, lastSeen: Date.now() });
+              setRoster(makeRoster(roomCode, role, peersRef.current));
+              if (isNewPeer) {
+                client.publish(
+                  presenceTopic,
+                  JSON.stringify({ type: 'presence', senderId: clientId, role, needState: false, ts: Date.now() })
+                );
+              }
+              if (msg.needState && (role === 'controller' || role === 'studio') && getCurrentStateRef.current) {
+                client.publish(
+                  stateTopic,
+                  JSON.stringify({
+                    type: 'state_update',
+                    senderId: clientId,
+                    role,
+                    state: getCurrentStateRef.current(),
+                    transitionSec: 0,
+                    reason: 'Synced from active room',
+                  })
+                );
+              }
+            }
+            return;
+          }
+
+          if (topic === stateTopic && msg.type === 'state_update' && isSafeRemoteState(msg.state)) {
+            if (senderId) {
+              peersRef.current.set(senderId, { role: senderRole, lastSeen: Date.now() });
+              setRoster(makeRoster(roomCode, role, peersRef.current));
+            }
+            const tSec =
+              typeof msg.transitionSec === 'number' && Number.isFinite(msg.transitionSec)
+                ? Math.max(0, Math.min(120, msg.transitionSec))
+                : 0;
+            const reason = typeof msg.reason === 'string' ? msg.reason.slice(0, 140) : '';
+            onRemoteStateRef.current(msg.state, tSec, reason);
+            return;
+          }
+
+          if (topic === actionTopic && msg.type === 'action_event' && typeof msg.action === 'string') {
+            onRemoteActionRef.current(msg.action.slice(0, 40), msg.payload ?? null);
+          }
+        },
+        onError: () => {
+          if (!openedOnce) {
+            scheduleNext(brokerIndex + 1, 300);
+          }
+        },
+        onClose: () => {
+          mqttRef.current = null;
+          scheduleNext(openedOnce ? brokerIndex : brokerIndex + 1, openedOnce ? 2000 : 400);
         },
       });
       mqttRef.current = client;
-
-      const failoverTimer = window.setTimeout(() => {
-        if (!disposed && !openedOnce && !switchedBroker && CLOUD_WSS_BROKERS.length > 1) {
-          switchedBroker = true;
-          try {
-            client.end(true);
-          } catch {
-            // ignore
-          }
-          mqttRef.current = null;
-          connectCloudMqtt(brokerIndex + 1);
-        }
-      }, 14_000);
-
-      const publishPresence = (needState = false) => {
-        if (client.connected) {
-          client.publish(
-            presenceTopic,
-            JSON.stringify({ type: 'presence', senderId: clientId, role, needState, ts: Date.now() })
-          );
-        }
-      };
-
-      client.on('connect', () => {
-        if (disposed) return;
-        openedOnce = true;
-        window.clearTimeout(failoverTimer);
-        client.subscribe([stateTopic, actionTopic, presenceTopic], () => {
-          if (disposed) return;
-          setStatus('connected');
-          setTransport('cloud-wss');
-          publishPresence(true);
-        });
-        if (presenceTimer !== null) window.clearInterval(presenceTimer);
-        presenceTimer = window.setInterval(() => {
-          publishPresence(false);
-          setRoster(makeRoster(roomCode, role, peersRef.current));
-        }, 10_000);
-      });
-
-      client.on('message', (topic, rawBuf) => {
-        if (disposed) return;
-        if (rawBuf.length > 64 * 1024) return;
-        let msg: Record<string, unknown>;
-        try {
-          msg = JSON.parse(rawBuf.toString());
-        } catch {
-          return;
-        }
-        if (!msg || typeof msg !== 'object' || msg.senderId === clientId) return;
-        const senderId = typeof msg.senderId === 'string' ? msg.senderId.slice(0, 32) : '';
-        const senderRole: ViewMode =
-          typeof msg.role === 'string' && ALLOWED_ROLES.has(msg.role as ViewMode)
-            ? (msg.role as ViewMode)
-            : 'studio';
-
-        if (topic === presenceTopic) {
-          if (msg.type === 'leave' && senderId) {
-            peersRef.current.delete(senderId);
-            setRoster(makeRoster(roomCode, role, peersRef.current));
-            return;
-          }
-          if (msg.type === 'presence' && senderId) {
-            const isNewPeer = !peersRef.current.has(senderId);
-            peersRef.current.set(senderId, { role: senderRole, lastSeen: Date.now() });
-            setRoster(makeRoster(roomCode, role, peersRef.current));
-            if (isNewPeer) {
-              publishPresence(false);
-            }
-            // Share current clinical state with newly connected Monitor or Studio device
-            if (msg.needState && (role === 'controller' || role === 'studio') && getCurrentStateRef.current) {
-              client.publish(
-                stateTopic,
-                JSON.stringify({
-                  type: 'state_update',
-                  senderId: clientId,
-                  role,
-                  state: getCurrentStateRef.current(),
-                  transitionSec: 0,
-                  reason: 'Synced from active room',
-                })
-              );
-            }
-          }
-          return;
-        }
-
-        if (topic === stateTopic && msg.type === 'state_update' && isSafeRemoteState(msg.state)) {
-          if (senderId) {
-            peersRef.current.set(senderId, { role: senderRole, lastSeen: Date.now() });
-            setRoster(makeRoster(roomCode, role, peersRef.current));
-          }
-          const tSec =
-            typeof msg.transitionSec === 'number' && Number.isFinite(msg.transitionSec)
-              ? Math.max(0, Math.min(120, msg.transitionSec))
-              : 0;
-          const reason = typeof msg.reason === 'string' ? msg.reason.slice(0, 140) : '';
-          onRemoteStateRef.current(msg.state, tSec, reason);
-          return;
-        }
-
-        if (topic === actionTopic && msg.type === 'action_event' && typeof msg.action === 'string') {
-          onRemoteActionRef.current(msg.action.slice(0, 40), msg.payload ?? null);
-        }
-      });
-
-      client.on('offline', () => {
-        if (!disposed) setStatus('local-only');
-      });
-
-      client.on('error', () => {
-        if (!disposed && !openedOnce && !switchedBroker && CLOUD_WSS_BROKERS.length > 1) {
-          switchedBroker = true;
-          window.clearTimeout(failoverTimer);
-          try {
-            client.end(true);
-          } catch {
-            // ignore
-          }
-          mqttRef.current = null;
-          connectCloudMqtt(brokerIndex + 1);
-        }
-      });
     };
 
     const connectLanWs = () => {
@@ -415,17 +414,13 @@ export function useRoomSync({
         wsRef.current = null;
       }
       if (mqttRef.current) {
-        try {
-          if (mqttRef.current.connected) {
-            mqttRef.current.publish(
-              `${ROOM_TOPIC_PREFIX}/${roomCode}/presence`,
-              JSON.stringify({ type: 'leave', senderId: clientId, role })
-            );
-          }
-          mqttRef.current.end(true);
-        } catch {
-          // ignore
+        if (mqttRef.current.connected) {
+          mqttRef.current.publish(
+            `${ROOM_TOPIC_PREFIX}/${roomCode}/presence`,
+            JSON.stringify({ type: 'leave', senderId: clientId, role })
+          );
         }
+        mqttRef.current.close();
         mqttRef.current = null;
       }
       if (bcRef.current) {
@@ -454,7 +449,6 @@ export function useRoomSync({
         mqttRef.current.publish(`${ROOM_TOPIC_PREFIX}/${roomCode}/state`, JSON.stringify(payload));
         sentOverNetwork = true;
       }
-      // Same-origin fallback if offline or between tabs before network connects
       if (!sentOverNetwork && bcRef.current) {
         bcRef.current.postMessage(payload);
       }

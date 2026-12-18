@@ -2,7 +2,7 @@
  * Al Nas VitalPulse Pro — Clean 3-Zone English-Only Application Shell with Morning Day & Night ICU Modes.
  * Top Station Bar: [Al Nas Brand + Patient Profile] | [Workspace Switcher] | [Day/Night + Audio + QR Sync]
  */
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Baby,
   ClipboardList,
@@ -23,14 +23,15 @@ import { useClinicalSession } from './hooks/useClinicalSession';
 import { useColorScheme } from './hooks/useColorScheme';
 import { AlNasEmblem } from './components/AlNasEmblem';
 import { AppRail } from './components/AppRail';
-import { MonitorView } from './components/MonitorView';
-import { ControllerView } from './components/ControllerView';
-import { TwelveLeadModal } from './components/TwelveLeadModal';
-import { VentilatorPanel } from './components/VentilatorPanel';
-import { LabsAndAudioPanel } from './components/LabsAndAudioPanel';
-import { CodeLogModal } from './components/CodeLogModal';
-import { QuizModePanel } from './components/QuizModePanel';
-import { SyncPairModal } from './components/SyncPairModal';
+
+const MonitorView = lazy(() => import('./components/MonitorView').then((m) => ({ default: m.MonitorView })));
+const ControllerView = lazy(() => import('./components/ControllerView').then((m) => ({ default: m.ControllerView })));
+const TwelveLeadModal = lazy(() => import('./components/TwelveLeadModal').then((m) => ({ default: m.TwelveLeadModal })));
+const VentilatorPanel = lazy(() => import('./components/VentilatorPanel').then((m) => ({ default: m.VentilatorPanel })));
+const LabsAndAudioPanel = lazy(() => import('./components/LabsAndAudioPanel').then((m) => ({ default: m.LabsAndAudioPanel })));
+const CodeLogModal = lazy(() => import('./components/CodeLogModal').then((m) => ({ default: m.CodeLogModal })));
+const QuizModePanel = lazy(() => import('./components/QuizModePanel').then((m) => ({ default: m.QuizModePanel })));
+const SyncPairModal = lazy(() => import('./components/SyncPairModal').then((m) => ({ default: m.SyncPairModal })));
 
 function getInitialParams(): { mode: ViewMode; room: string } {
   if (typeof window === 'undefined') return { mode: 'studio', room: 'ALNAS' };
@@ -347,7 +348,14 @@ export const App: React.FC = () => {
 
           {/* MAIN CLINICAL WORKSPACE */}
           <main className="min-h-0 flex-1 overflow-y-auto px-4 py-3 pb-[72px] xl:overflow-hidden xl:pb-3">
-            {viewMode === 'studio' && (
+            <Suspense
+              fallback={
+                <div className="flex h-full min-h-[240px] items-center justify-center text-xs font-semibold text-[var(--vp-muted)]">
+                  Loading clinical workspace…
+                </div>
+              }
+            >
+              {viewMode === 'studio' && (
               <div className="grid grid-cols-1 gap-3 xl:h-full xl:min-h-0 xl:grid-cols-12">
                 <div className="xl:col-span-7 xl:min-h-0 2xl:col-span-8">
                   <MonitorView
@@ -446,77 +454,90 @@ export const App: React.FC = () => {
                 />
               </div>
             )}
+            </Suspense>
           </main>
         </div>
       </div>
 
-      {/* NATIVE <dialog> CLINICAL MODALS */}
-      <TwelveLeadModal
-        open={show12Lead}
-        state={session.state}
-        onClose={() => handleCloseOverlayModal('12lead')}
-        onChangeTerritory={(territory: StemiTerritory) =>
-          session.applyPatch(
-            {
-              morphology: {
-                ...session.state.morphology,
-                stemiTerritory: territory,
-                stElevationMm: territory === 'none' ? 0 : Math.max(4.0, session.state.morphology.stElevationMm),
-              },
-            },
-            0,
-            `12-Lead STEMI Territory → ${territory}`
-          )
-        }
-      />
+      {/* LAZY-LOADED NATIVE <dialog> CLINICAL MODALS (Zero bytes fetched until opened!) */}
+      <Suspense fallback={null}>
+        {show12Lead && (
+          <TwelveLeadModal
+            open={show12Lead}
+            state={session.state}
+            onClose={() => handleCloseOverlayModal('12lead')}
+            onChangeTerritory={(territory: StemiTerritory) =>
+              session.applyPatch(
+                {
+                  morphology: {
+                    ...session.state.morphology,
+                    stemiTerritory: territory,
+                    stElevationMm: territory === 'none' ? 0 : Math.max(4.0, session.state.morphology.stElevationMm),
+                  },
+                },
+                0,
+                `12-Lead STEMI Territory → ${territory}`
+              )
+            }
+          />
+        )}
 
-      <VentilatorPanel
-        open={showVent}
-        vent={session.state.vent}
-        onChangeVent={(vp) => session.applyPatch({ vent: { ...session.state.vent, ...vp } })}
-        onClose={() => handleCloseOverlayModal('ventilator')}
-      />
+        {showVent && (
+          <VentilatorPanel
+            open={showVent}
+            vent={session.state.vent}
+            onChangeVent={(vp) => session.applyPatch({ vent: { ...session.state.vent, ...vp } })}
+            onClose={() => handleCloseOverlayModal('ventilator')}
+          />
+        )}
 
-      <LabsAndAudioPanel
-        open={showLabs}
-        state={session.state}
-        onPatch={session.applyPatch}
-        onClose={() => handleCloseOverlayModal('labs')}
-      />
+        {showLabs && (
+          <LabsAndAudioPanel
+            open={showLabs}
+            state={session.state}
+            onPatch={session.applyPatch}
+            onClose={() => handleCloseOverlayModal('labs')}
+          />
+        )}
 
-      <CodeLogModal
-        open={showCodeLog}
-        entries={session.codeLog}
-        onClear={session.clearCodeLog}
-        onClose={() => setShowCodeLog(false)}
-      />
+        {showCodeLog && (
+          <CodeLogModal
+            open={showCodeLog}
+            entries={session.codeLog}
+            onClear={session.clearCodeLog}
+            onClose={() => setShowCodeLog(false)}
+          />
+        )}
 
-      <SyncPairModal
-        open={showSyncPair}
-        roomCode={roomCode}
-        onChangeRoomCode={handleChangeRoomCode}
-        roster={session.sync.roster}
-        syncStatus={session.sync.status}
-        syncTransport={session.sync.transport}
-        networkInfo={session.sync.networkInfo}
-        buildPairUrl={session.sync.buildPairUrl}
-        onClose={() => setShowSyncPair(false)}
-      />
+        {showSyncPair && (
+          <SyncPairModal
+            open={showSyncPair}
+            roomCode={roomCode}
+            onChangeRoomCode={handleChangeRoomCode}
+            roster={session.sync.roster}
+            syncStatus={session.sync.status}
+            syncTransport={session.sync.transport}
+            networkInfo={session.sync.networkInfo}
+            buildPairUrl={session.sync.buildPairUrl}
+            onClose={() => setShowSyncPair(false)}
+          />
+        )}
 
-      {/* NON-MODAL BLIND OSCE QUIZ PANEL */}
-      {showQuiz && (
-        <QuizModePanel
-          currentRhythm={session.state.rhythm}
-          onStartBlindRhythm={(r) => {
-            session.selectRhythm(r, false, 0);
-            session.applyPatch({ hideRhythmBanner: true });
-          }}
-          onExitQuiz={() => {
-            setShowQuiz(false);
-            session.applyPatch({ hideRhythmBanner: false });
-          }}
-        />
-      )}
+        {/* NON-MODAL BLIND OSCE QUIZ PANEL */}
+        {showQuiz && (
+          <QuizModePanel
+            currentRhythm={session.state.rhythm}
+            onStartBlindRhythm={(r) => {
+              session.selectRhythm(r, false, 0);
+              session.applyPatch({ hideRhythmBanner: true });
+            }}
+            onExitQuiz={() => {
+              setShowQuiz(false);
+              session.applyPatch({ hideRhythmBanner: false });
+            }}
+          />
+        )}
+      </Suspense>
     </div>
   );
 };
