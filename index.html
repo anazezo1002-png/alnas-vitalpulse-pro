@@ -22,6 +22,17 @@
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
     <link rel="manifest" href="./manifest.json" />
     <link rel="preconnect" href="https://broker.hivemq.com:8884" crossorigin />
+    <script>
+      try {
+        var h = location.hostname;
+        var priv = h === 'localhost' || h === '127.0.0.1' || /^192\.168\.|^10\.|^172\.(1[6-9]|2\d|3[01])\./.test(h);
+        if (!priv && typeof WebSocket !== 'undefined') {
+          var preWs = new WebSocket('wss://broker.hivemq.com:8884/mqtt', ['mqtt']);
+          preWs.binaryType = 'arraybuffer';
+          window.__vpPreWs = { url: 'wss://broker.hivemq.com:8884/mqtt', ws: preWs };
+        }
+      } catch (e) {}
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -47,7 +58,15 @@
     <script>
       if ('serviceWorker' in navigator && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
         window.addEventListener('load', function () {
-          navigator.serviceWorker.register('./sw.js').catch(function () {});
+          navigator.serviceWorker.register('./sw.js').then(function () {
+            if (!('caches' in window)) return;
+            var urls = [location.origin + location.pathname];
+            document.querySelectorAll('script[src*="/assets/"],link[rel="stylesheet"][href*="/assets/"]').forEach(function (el) {
+              var u = el.getAttribute('src') || el.getAttribute('href');
+              if (u) urls.push(new URL(u, location.href).href);
+            });
+            caches.open('alnas-vp-cache-v2').then(function (c) { c.addAll(urls).catch(function () {}); });
+          }).catch(function () {});
         });
       }
     </script>

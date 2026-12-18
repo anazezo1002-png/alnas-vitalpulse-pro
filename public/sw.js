@@ -1,5 +1,5 @@
 /* Al Nas VitalPulse Pro — Fast App-Shell Service Worker (Instant repeat QR & mobile loads). */
-const CACHE_NAME = 'alnas-vp-cache-v1';
+const CACHE_NAME = 'alnas-vp-cache-v2';
 
 self.addEventListener('install', () => {
   self.skipWaiting();

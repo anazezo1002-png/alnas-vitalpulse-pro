@@ -76,8 +76,19 @@ export class TinyMqttWsClient {
 
   private open(): void {
     const timeoutMs = this.opts.connectTimeoutMs ?? 5500;
-    const ws = new WebSocket(this.url, ['mqtt']);
-    ws.binaryType = 'arraybuffer';
+    const win = typeof window !== 'undefined' ? (window as unknown as { __vpPreWs?: { url: string; ws: WebSocket } }) : null;
+    let ws: WebSocket;
+    if (
+      win?.__vpPreWs &&
+      win.__vpPreWs.url === this.url &&
+      (win.__vpPreWs.ws.readyState === WebSocket.CONNECTING || win.__vpPreWs.ws.readyState === WebSocket.OPEN)
+    ) {
+      ws = win.__vpPreWs.ws;
+      win.__vpPreWs = undefined;
+    } else {
+      ws = new WebSocket(this.url, ['mqtt']);
+      ws.binaryType = 'arraybuffer';
+    }
     this.ws = ws;
 
     this.connectTimer = setTimeout(() => {
@@ -86,14 +97,6 @@ export class TinyMqttWsClient {
         this.close();
       }
     }, timeoutMs);
-
-    ws.onopen = () => {
-      if (this.closed) {
-        ws.close();
-        return;
-      }
-      this.sendConnect();
-    };
 
     ws.onmessage = (ev) => {
       if (this.closed) return;
@@ -123,6 +126,18 @@ export class TinyMqttWsClient {
         this.opts.onClose?.();
       }
     };
+
+    if (ws.readyState === WebSocket.OPEN) {
+      this.sendConnect();
+    } else {
+      ws.onopen = () => {
+        if (this.closed) {
+          ws.close();
+          return;
+        }
+        this.sendConnect();
+      };
+    }
   }
 
   private sendConnect(): void {
