@@ -1,7 +1,7 @@
 /**
  * Non-modal Blind OSCE Arrhythmia Quiz Panel (Adaptive Day & Night; keeps live ECG visible).
  */
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, GraduationCap, RefreshCw, X, XCircle } from 'lucide-react';
 import type { RhythmId } from '../types/monitor';
 import { RHYTHMS, RHYTHM_MAP } from '../engine/rhythms';
@@ -27,6 +27,13 @@ export const QuizModePanel: React.FC<QuizModePanelProps> = ({
   const [selected, setSelected] = useState<RhythmId | null>(null);
   const [score, setScore] = useState(0);
   const [attempts, setAttempts] = useState(0);
+
+  useEffect(() => {
+    if (currentRhythm !== target) {
+      setTarget(currentRhythm);
+      setSelected(null);
+    }
+  }, [currentRhythm, target]);
 
   const choices = useMemo(() => pickChoices(target), [target]);
   const info = RHYTHM_MAP[target];

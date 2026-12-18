@@ -148,11 +148,21 @@ export const AllVitalsBar: React.FC<AllVitalsBarProps> = ({ state, transitionSec
         : state.abpVariant === 'pulseless'
         ? 'normal'
         : state.abpVariant;
+      const nextDbp = nextPulseless
+        ? 0
+        : state.dbp === 0
+        ? Math.max(20, Math.round(val * 0.62))
+        : Math.min(state.dbp, Math.max(0, val - 5));
       onPatch(
-        { sbp: val, pulseless: nextPulseless, abpVariant: nextAbp },
+        { sbp: val, dbp: nextDbp, pulseless: nextPulseless, abpVariant: nextAbp },
         transitionSec,
-        `SBP → ${val} mmHg`
+        `SBP → ${val}/${nextDbp} mmHg`
       );
+      return;
+    }
+    if (meta.key === 'dbp') {
+      const nextSbp = val > state.sbp ? Math.min(300, val + 10) : state.sbp;
+      onPatch({ dbp: val, sbp: nextSbp }, transitionSec, `DBP → ${nextSbp}/${val} mmHg`);
       return;
     }
     onPatch({ [meta.key]: val } as Partial<PatientState>, transitionSec, `${meta.shortLabel} → ${val} ${meta.unit}`);

@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { createDefaultPatientState, computeMap, RHYTHMS } from '../src/engine/rhythms';
 import { EcgSynthesizer, generate12LeadSnapshot } from '../src/engine/ecgSynthesizer';
 import { HemodynamicSynthesizer } from '../src/engine/hemodynamics';
-import { computeDrugEffect, getDynamicDrugDose } from '../src/engine/pharmacology';
+import { CLINICAL_SCENARIOS, computeDrugEffect, DRUGS, getDynamicDrugDose } from '../src/engine/pharmacology';
 import { computeVentTelemetry, VentilatorSynthesizer } from '../src/engine/ventilator';
 import { evaluateAlarms, interpolatePatientState } from '../src/engine/transitionEngine';
 import { evaluateDefibShock } from '../src/engine/defibEngine';
@@ -197,5 +197,85 @@ describe('Al Nas VitalPulse Pro — Physiology, PALS & Defib Engines', () => {
     expect(state.remoteOverlay).toBe('none');
     expect(state.remoteTrendsOpen).toBe(false);
     expect(state.remoteCue).toBe('');
+  });
+
+  it('verifies every single one of all 32 rhythms synthesizes finite samples without NaN or Infinity', () => {
+    for (const def of RHYTHMS) {
+      const st = createDefaultPatientState();
+      st.rhythm = def.id;
+      st.hr = def.defaultHr;
+      st.sbp = def.defaultSbp;
+      st.dbp = def.defaultDbp;
+      st.pulseless = def.defaultPulseless;
+
+      const ecg = new EcgSynthesizer();
+      const hemo = new HemodynamicSynthesizer();
+      for (let i = 0; i < 60; i++) {
+        const e = ecg.step(st, 1 / 250);
+        const h = hemo.step(st, 1 / 250);
+        expect(Number.isFinite(e.voltageMv)).toBe(true);
+        expect(Number.isFinite(e.leads.II)).toBe(true);
+        expect(Number.isFinite(e.leads.V1)).toBe(true);
+        expect(Number.isFinite(e.leads.V5)).toBe(true);
+        expect(Number.isFinite(h.pleth)).toBe(true);
+        expect(Number.isFinite(h.abpMmHg)).toBe(true);
+        expect(Number.isFinite(h.etco2MmHg)).toBe(true);
+      }
+    }
+  });
+
+  it('verifies pediatric Adenosine scaling, PICU JET Amiodarone conversion, SYNC energy threshold, and adult scenario profile reset', () => {
+    // 1. Infant SVT + Adenosine restores Infant NSR HR (136 bpm), not Adult 82 bpm
+    const base = createDefaultPatientState();
+    const infantSvt = {
+      ...base,
+      ...buildProfilePatch('infant', base),
+      rhythm: 'svt' as const,
+      hr: 285,
+      sbp: 64,
+      dbp: 38,
+    };
+    const infantAden = computeDrugEffect('adenosine', infantSvt);
+    expect(infantAden.effective).toBe(true);
+    expect(infantAden.message).toContain('0.6 mg');
+    expect(infantAden.delayedPatch?.hr).toBe(136);
+
+    // 2. Pediatric Post-Op JET + Amiodarone converts cleanly to NSR
+    const pedJet = {
+      ...base,
+      ...buildProfilePatch('pediatric', base),
+      rhythm: 'jet' as const,
+      hr: 210,
+      sbp: 72,
+      dbp: 42,
+    };
+    const jetAmio = computeDrugEffect('amiodarone', pedJet);
+    expect(jetAmio.effective).toBe(true);
+    expect(jetAmio.immediatePatch?.rhythm).toBe('nsr');
+
+    // 3. Adult SYNC cardioversion rejects sub-therapeutic 10J, converts at 100J and narrows wide QRS
+    const vt = createDefaultPatientState();
+    vt.rhythm = 'vtach_mono';
+    vt.hr = 180;
+    vt.pulseless = false;
+    vt.morphology.qrsWidthMs = 155;
+    vt.defib.syncMode = true;
+    vt.defib.energyJoules = 10;
+    expect(evaluateDefibShock(vt).converted).toBe(false);
+    vt.defib.energyJoules = 100;
+    const conv = evaluateDefibShock(vt);
+    expect(conv.converted).toBe(true);
+    expect(conv.patch.morphology?.qrsWidthMs).toBe(90);
+
+    // 4. Every clinical scenario specifies a valid profile & all 10 drugs return valid results
+    expect(CLINICAL_SCENARIOS.length).toBeGreaterThanOrEqual(11);
+    for (const sc of CLINICAL_SCENARIOS) {
+      expect(['adult', 'pediatric', 'infant']).toContain(sc.patch.profile);
+      expect(sc.patch.weightKg).toBeGreaterThan(0);
+    }
+    for (const drug of DRUGS) {
+      const res = computeDrugEffect(drug.id, createDefaultPatientState());
+      expect(res.message.length).toBeGreaterThan(5);
+    }
   });
 });

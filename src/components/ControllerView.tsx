@@ -474,7 +474,12 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
               LIVE · {RHYTHM_MAP[state.rhythm].shortName}
             </span>
             <span className="font-mono-num shrink-0 text-slate-300">
-              HR {state.hr} · {state.sbp}/{state.dbp} · SpO₂ {state.spo2}%
+              HR{' '}
+              {state.rhythm === 'asystole' || state.rhythm === 'vfib_coarse' || state.rhythm === 'vfib_fine'
+                ? 0
+                : Math.round(state.hr)}{' '}
+              · {state.pulseless ? '0/0' : `${Math.round(state.sbp)}/${Math.round(state.dbp)}`} · SpO₂{' '}
+              {state.pulseless ? 0 : Math.round(state.spo2)}%
             </span>
           </div>
           <div className="vp-oscilloscope h-[108px] w-full">
@@ -849,17 +854,24 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
                   max={300}
                   bigStep={10}
                   colorStyle="var(--vp-abp)"
-                  onChange={(val) =>
+                  onChange={(val) => {
+                    const nextPulseless = val === 0;
+                    const nextDbp = nextPulseless
+                      ? 0
+                      : state.dbp === 0
+                      ? Math.max(20, Math.round(val * 0.62))
+                      : Math.min(state.dbp, Math.max(0, val - 5));
                     onPatch(
                       {
                         sbp: val,
-                        pulseless: val === 0,
-                        abpVariant: val === 0 ? 'pulseless' : state.abpVariant === 'pulseless' ? 'normal' : state.abpVariant,
+                        dbp: nextDbp,
+                        pulseless: nextPulseless,
+                        abpVariant: nextPulseless ? 'pulseless' : state.abpVariant === 'pulseless' ? 'normal' : state.abpVariant,
                       },
                       transitionSec,
-                      `SBP → ${val}`
-                    )
-                  }
+                      `SBP → ${val}/${nextDbp}`
+                    );
+                  }}
                 />
                 <ScrubVitalControl
                   label="Diastolic BP"
@@ -869,7 +881,10 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
                   max={200}
                   bigStep={10}
                   colorStyle="var(--vp-abp)"
-                  onChange={(val) => onPatch({ dbp: val }, transitionSec, `DBP → ${val}`)}
+                  onChange={(val) => {
+                    const nextSbp = val > state.sbp ? Math.min(300, val + 10) : state.sbp;
+                    onPatch({ dbp: val, sbp: nextSbp }, transitionSec, `DBP → ${nextSbp}/${val}`);
+                  }}
                 />
                 <ScrubVitalControl
                   label="SpO₂"

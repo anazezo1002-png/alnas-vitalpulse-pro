@@ -16,16 +16,24 @@ class ClinicalAudioEngine {
   private metronomeTimer: number | null = null;
   private activeAuscultationStop: (() => void) | null = null;
 
-  public unlock(): boolean {
-    if (typeof window === 'undefined') return false;
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return false;
+  private ensureContext(): AudioContext | null {
+    if (typeof window === 'undefined') return null;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return null;
     if (!this.ctx) {
       this.ctx = new AudioCtx();
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
     }
+    return this.ctx;
+  }
+
+  public activate(): boolean {
+    const ctx = this.ensureContext();
+    if (!ctx) return false;
     this.enabled = true;
     return true;
   }
@@ -36,7 +44,7 @@ class ClinicalAudioEngine {
 
   public setEnabled(on: boolean): void {
     if (on) {
-      this.unlock();
+      this.activate();
     } else {
       this.enabled = false;
       this.stopAlarmLoop();
@@ -124,10 +132,12 @@ class ClinicalAudioEngine {
 
   /** Realistic Defibrillator capacitor rising whine (1.8 seconds). */
   public playDefibCharge(): void {
-    if (!this.unlock() || !this.ctx) return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
+    if (!this.enabled) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
     osc.type = 'sawtooth';
     osc.frequency.setValueAtTime(520, now);
     osc.frequency.exponentialRampToValueAtTime(2250, now + 1.65);
@@ -138,17 +148,19 @@ class ClinicalAudioEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, now + 1.8);
 
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(ctx.destination);
     osc.start(now);
     osc.stop(now + 1.85);
   }
 
   /** Crisp Defib Shock discharge relay thump. */
   public playDefibShock(): void {
-    if (!this.unlock() || !this.ctx) return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
+    if (!this.enabled) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
     osc.type = 'square';
     osc.frequency.setValueAtTime(180, now);
     osc.frequency.exponentialRampToValueAtTime(42, now + 0.16);
@@ -157,44 +169,46 @@ class ClinicalAudioEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
 
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(ctx.destination);
     osc.start(now);
     osc.stop(now + 0.24);
   }
 
   /** NIBP pneumatic cuff inflation subtle pump sound. */
   public playNibpCycle(): void {
-    if (!this.unlock() || !this.ctx) return;
-    const now = this.ctx.currentTime;
-    const bufferSize = this.ctx.sampleRate * 0.9;
-    const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+    if (!this.enabled) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const bufferSize = ctx.sampleRate * 0.9;
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
     const data = buffer.getChannelData(0);
     for (let i = 0; i < bufferSize; i++) {
-      const pulse = 0.5 + 0.5 * Math.sin((i / this.ctx.sampleRate) * 24);
+      const pulse = 0.5 + 0.5 * Math.sin((i / ctx.sampleRate) * 24);
       data[i] = (Math.random() * 2 - 1) * 0.12 * pulse;
     }
-    const noise = this.ctx.createBufferSource();
+    const noise = ctx.createBufferSource();
     noise.buffer = buffer;
 
-    const filter = this.ctx.createBiquadFilter();
+    const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
     filter.frequency.setValueAtTime(240, now);
     filter.Q.setValueAtTime(1.8, now);
 
-    const gain = this.ctx.createGain();
+    const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.28 * this.masterVolume, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.9);
 
     noise.connect(filter);
     filter.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(ctx.destination);
     noise.start(now);
   }
 
   /** AHA 110 BPM CPR compression metronome. */
   public setCprMetronome(active: boolean): void {
     this.stopCprMetronome();
-    if (!active || !this.unlock()) return;
+    if (!active || !this.enabled || !this.ensureContext()) return;
     const intervalMs = Math.round(60000 / 110);
     const tick = () => {
       if (!this.ctx || this.ctx.state !== 'running') return;
@@ -230,8 +244,8 @@ class ClinicalAudioEngine {
     rr: number
   ): void {
     this.stopAuscultation();
-    if (!this.unlock() || !this.ctx) return;
-    const ctx = this.ctx;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
 
     if (mode === 'heart') {
       const bpm = Math.max(40, Math.min(180, hr || 75));

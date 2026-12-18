@@ -64,6 +64,7 @@ export function evaluateDefibShock(state: PatientState): ShockEvaluation {
           pulseless: false,
           abpVariant: 'normal',
           capnoVariant: 'normal',
+          morphology: { ...state.morphology, qrsWidthMs: 90 },
         },
       };
     }
@@ -84,7 +85,16 @@ export function evaluateDefibShock(state: PatientState): ShockEvaluation {
     (r === 'vtach_mono' && !state.pulseless);
 
   if (isCardiovertableTachy) {
+    const minSyncJ = state.profile === 'adult' ? 50 : Math.max(5, Math.round(state.weightKg * 0.5));
     if (state.defib.syncMode) {
+      if (energyJ < minSyncJ) {
+        return {
+          outcomeMessage: `SYNC energy ${energyJ}J below cardioversion threshold (need ≥${minSyncJ}J for ${state.weightKg} kg) — increase energy!`,
+          converted: false,
+          precipitatedVf: false,
+          patch: { defib: nextDefib },
+        };
+      }
       return {
         outcomeMessage: `SYNC Cardioversion ${energyJ}J → Converted ${r.toUpperCase()} cleanly to Sinus Rhythm!`,
         converted: true,
@@ -97,6 +107,7 @@ export function evaluateDefibShock(state: PatientState): ShockEvaluation {
           dbp: Math.max(profile.defaultDbp, state.dbp + 8),
           pulseless: false,
           abpVariant: 'normal',
+          morphology: { ...state.morphology, qrsWidthMs: 90 },
         },
       };
     }

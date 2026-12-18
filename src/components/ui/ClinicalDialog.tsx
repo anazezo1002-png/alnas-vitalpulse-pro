@@ -45,6 +45,7 @@ export const ClinicalDialog: React.FC<ClinicalDialogProps> = ({
   }, [open]);
 
   useEffect(() => {
+    if (!open) return;
     const dialog = dialogRef.current;
     if (!dialog) return;
 
@@ -84,7 +85,7 @@ export const ClinicalDialog: React.FC<ClinicalDialogProps> = ({
         dialog.removeEventListener('pointerup', handlePointerUp);
       }
     };
-  }, []);
+  }, [open]);
 
   if (!open) return null;
 

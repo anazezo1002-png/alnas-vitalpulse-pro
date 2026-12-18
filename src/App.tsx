@@ -3,7 +3,19 @@
  * Top Station Bar: [Al Nas Brand + Patient Profile] | [Workspace Switcher] | [Day/Night + Audio + QR Sync]
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Baby, Moon, QrCode, Sun, User, Volume2, VolumeX } from 'lucide-react';
+import {
+  Baby,
+  ClipboardList,
+  FlaskConical,
+  GraduationCap,
+  Moon,
+  QrCode,
+  Sun,
+  User,
+  Volume2,
+  VolumeX,
+  Wind,
+} from 'lucide-react';
 import type { PatientProfileId, StemiTerritory, ViewMode } from './types/monitor';
 import { PATIENT_PROFILES } from './engine/patientProfiles';
 import { generateRoomCode } from './sync/useRoomSync';
@@ -91,6 +103,24 @@ export const App: React.FC = () => {
     setShowTrends(next);
     session.applyPatch({ remoteTrendsOpen: next }, 0);
   }, [session, showTrends]);
+
+  const handleChangeRoomCode = useCallback((raw: string) => {
+    const clean = raw
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '')
+      .slice(0, 8);
+    if (clean) setRoomCode(clean);
+  }, []);
+
+  const handleToggleCpr = useCallback(() => {
+    const next = !session.state.cprActive;
+    session.applyPatch({ cprActive: next }, 0, next ? 'CPR Started (110 BPM)' : 'CPR Paused', 'cpr');
+  }, [session]);
+
+  const handleNibpMeasure = useCallback(() => {
+    session.sync.broadcastAction('nibp');
+    session.appendLog('vitals', `NIBP Cycle: ${session.state.sbp}/${session.state.dbp} mmHg`);
+  }, [session]);
 
   const handleBeatPulse = useCallback(() => {
     setBeatPulsing(true);
@@ -239,32 +269,80 @@ export const App: React.FC = () => {
             </div>
           </header>
 
-          {/* MOBILE / TABLET PROFILE BAR (< lg) */}
-          <div
-            className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--vp-border)] bg-[var(--vp-surface-alt)] px-4 py-1 lg:hidden"
-            role="group"
-            aria-label="Patient age profile mobile selector"
-          >
-            {(['adult', 'pediatric', 'infant'] as PatientProfileId[]).map((pid) => {
-              const p = PATIENT_PROFILES[pid];
-              const active = session.state.profile === pid;
-              return (
-                <button
-                  key={pid}
-                  type="button"
-                  onClick={() => session.selectProfile(pid)}
-                  aria-pressed={active}
-                  className={`flex min-h-[32px] flex-1 cursor-pointer items-center justify-center gap-1 border-b-2 text-xs font-bold transition ${
-                    active
-                      ? 'border-[var(--alnas-cyan)] text-[var(--alnas-cyan-strong)]'
-                      : 'border-transparent text-[var(--vp-muted)]'
-                  }`}
-                >
-                  {pid === 'adult' ? <User className="h-3.5 w-3.5" /> : <Baby className="h-3.5 w-3.5" />}
-                  <span>{p.labelEn}</span>
-                </button>
-              );
-            })}
+          {/* MOBILE / TABLET PROFILE & CLINICAL TOOLS BAR (< lg) */}
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--vp-border)] bg-[var(--vp-surface-alt)] px-3 py-1 lg:hidden">
+            <div
+              className="flex flex-1 items-center gap-1"
+              role="group"
+              aria-label="Patient age profile mobile selector"
+            >
+              {(['adult', 'pediatric', 'infant'] as PatientProfileId[]).map((pid) => {
+                const p = PATIENT_PROFILES[pid];
+                const active = session.state.profile === pid;
+                return (
+                  <button
+                    key={pid}
+                    type="button"
+                    onClick={() => session.selectProfile(pid)}
+                    aria-pressed={active}
+                    className={`flex min-h-[32px] flex-1 cursor-pointer items-center justify-center gap-1 border-b-2 text-xs font-bold transition ${
+                      active
+                        ? 'border-[var(--alnas-cyan)] text-[var(--alnas-cyan-strong)]'
+                        : 'border-transparent text-[var(--vp-muted)]'
+                    }`}
+                  >
+                    {pid === 'adult' ? <User className="h-3.5 w-3.5 shrink-0" /> : <Baby className="h-3.5 w-3.5 shrink-0" />}
+                    <span className="sm:hidden">
+                      {pid === 'adult' ? 'Adult' : pid === 'pediatric' ? 'Child' : 'Infant'}
+                    </span>
+                    <span className="hidden truncate sm:inline">{p.labelEn}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Mobile-only quick clinical module launchers (Vent, ABG, Log, OSCE) */}
+            <div className="flex shrink-0 items-center gap-1 border-l border-[var(--vp-border)] pl-1.5 md:hidden">
+              <button
+                type="button"
+                onClick={() => setShowVent(true)}
+                aria-label="ICU Ventilator"
+                title="ICU Ventilator"
+                className="flex min-h-[30px] min-w-[30px] cursor-pointer items-center justify-center rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] text-[var(--vp-text)]"
+              >
+                <Wind className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowLabs(true)}
+                aria-label="ABG & Stethoscope"
+                title="ABG & Stethoscope"
+                className="flex min-h-[30px] min-w-[30px] cursor-pointer items-center justify-center rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] text-[var(--vp-text)]"
+              >
+                <FlaskConical className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowCodeLog(true)}
+                aria-label="CodeTrack Log"
+                title="CodeTrack Log"
+                className="flex min-h-[30px] min-w-[30px] cursor-pointer items-center justify-center rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] text-[var(--vp-text)]"
+              >
+                <ClipboardList className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  session.applyPatch({ hideRhythmBanner: true });
+                  setShowQuiz(true);
+                }}
+                aria-label="Blind OSCE Quiz"
+                title="Blind OSCE Quiz"
+                className="flex min-h-[30px] min-w-[30px] cursor-pointer items-center justify-center rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] text-[var(--vp-text)]"
+              >
+                <GraduationCap className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
 
           {/* MAIN CLINICAL WORKSPACE */}
@@ -287,15 +365,8 @@ export const App: React.FC = () => {
                     }
                     onCharge={session.chargeDefib}
                     onDeliverShock={session.deliverShock}
-                    onToggleCpr={() => {
-                      const next = !session.state.cprActive;
-                      session.applyPatch({ cprActive: next }, 0, next ? 'CPR Started (110 BPM)' : 'CPR Paused');
-                      session.appendLog('cpr', next ? 'CPR Compressions Started' : 'CPR Paused');
-                    }}
-                    onNibpMeasure={() => {
-                      session.sync.broadcastAction('nibp');
-                      session.appendLog('vitals', `NIBP Cycle: ${session.state.sbp}/${session.state.dbp} mmHg`);
-                    }}
+                    onToggleCpr={handleToggleCpr}
+                    onNibpMeasure={handleNibpMeasure}
                     onChangeDisplayMode={(displayMode) =>
                       session.applyPatch(
                         { morphology: { ...session.state.morphology, displayMode } },
@@ -343,11 +414,8 @@ export const App: React.FC = () => {
                   }
                   onCharge={session.chargeDefib}
                   onDeliverShock={session.deliverShock}
-                  onToggleCpr={() => {
-                    const next = !session.state.cprActive;
-                    session.applyPatch({ cprActive: next }, 0, next ? 'CPR Started (110 BPM)' : 'CPR Paused');
-                  }}
-                  onNibpMeasure={() => session.sync.broadcastAction('nibp')}
+                  onToggleCpr={handleToggleCpr}
+                  onNibpMeasure={handleNibpMeasure}
                   onChangeDisplayMode={(displayMode) =>
                     session.applyPatch(
                       { morphology: { ...session.state.morphology, displayMode } },
@@ -426,7 +494,7 @@ export const App: React.FC = () => {
       <SyncPairModal
         open={showSyncPair}
         roomCode={roomCode}
-        onChangeRoomCode={setRoomCode}
+        onChangeRoomCode={handleChangeRoomCode}
         roster={session.sync.roster}
         syncStatus={session.sync.status}
         networkInfo={session.sync.networkInfo}

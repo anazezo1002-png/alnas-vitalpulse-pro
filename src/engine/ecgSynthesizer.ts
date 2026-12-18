@@ -629,6 +629,23 @@ export function generate12LeadSnapshot(
       const proj = LEAD_PROJECTION[lead];
       let val = rawII * proj.r;
 
+      // Authentic precordial rS progression in V1 & V2 during QRS while preserving repolarization T-wave polarity
+      if (
+        (lead === 'V1' || lead === 'V2') &&
+        state.rhythm !== 'vfib_coarse' &&
+        state.rhythm !== 'vfib_fine' &&
+        state.rhythm !== 'asystole'
+      ) {
+        if (phase < 0.42) {
+          val =
+            lead === 'V1'
+              ? -0.62 * rawII + 0.24 * gauss(phase, 0.30, 0.015)
+              : -0.35 * rawII + 0.48 * gauss(phase, 0.31, 0.016);
+        } else if (lead === 'V1' && state.rhythm !== 'wellens') {
+          val = rawII * proj.t;
+        }
+      }
+
       // Brugada Type-1 is classically localized to V1 and V2
       if (state.rhythm === 'brugada' && (lead === 'V1' || lead === 'V2')) {
         val += 0.38 * gauss(phase, 0.37, 0.036) - 0.28 * gauss(phase, 0.48, 0.048);

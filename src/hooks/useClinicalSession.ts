@@ -38,7 +38,17 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode) {
   const shockSignalRef = useRef(0);
   const sessionStartRef = useRef(Date.now());
   const transitionTimerRef = useRef<number | null>(null);
+  const chargeTimerRef = useRef<number | null>(null);
   const pendingDrugTimersRef = useRef<number[]>([]);
+
+  const clearPendingTimers = useCallback(() => {
+    if (chargeTimerRef.current !== null) {
+      window.clearTimeout(chargeTimerRef.current);
+      chargeTimerRef.current = null;
+    }
+    pendingDrugTimersRef.current.forEach((id) => window.clearTimeout(id));
+    pendingDrugTimersRef.current = [];
+  }, []);
 
   const appendLog = useCallback((category: CodeLogEntry['category'], title: string, detail = '') => {
     const now = new Date();
@@ -165,13 +175,18 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode) {
   useEffect(() => {
     return () => {
       if (transitionTimerRef.current !== null) window.clearInterval(transitionTimerRef.current);
-      pendingDrugTimersRef.current.forEach((id) => window.clearTimeout(id));
+      clearPendingTimers();
       clinicalAudio.setEnabled(false);
     };
-  }, []);
+  }, [clearPendingTimers]);
 
   const applyPatch = useCallback(
-    (patch: Partial<PatientState>, transitionSec = 0, reason = '') => {
+    (
+      patch: Partial<PatientState>,
+      transitionSec = 0,
+      reason = '',
+      logCategory: CodeLogEntry['category'] | false = 'vitals'
+    ) => {
       const current = stateRef.current;
       const merged: PatientState = {
         ...current,
@@ -186,7 +201,9 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode) {
       sync.broadcastState(merged, transitionSec, reason);
       if (reason) {
         setLastToast(reason);
-        appendLog('vitals', reason);
+        if (logCategory !== false) {
+          appendLog(logCategory, reason);
+        }
       }
     },
     [appendLog, commitState, sync]
@@ -243,7 +260,8 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode) {
           },
         },
         transitionSec,
-        `Rhythm → ${def.name} (HR ${nextHr})`
+        `Rhythm → ${def.name} (HR ${nextHr})`,
+        false
       );
       appendLog('rhythm', `Rhythm switched to ${def.name}`, `HR ${nextHr} bpm · BP ${nextSbp}/${nextDbp}`);
     },
@@ -278,17 +296,37 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode) {
     (scenarioId: string, transitionSec: number) => {
       const sc = CLINICAL_SCENARIOS.find((s) => s.id === scenarioId);
       if (!sc) return;
-      applyPatch(sc.patch, transitionSec, `Scenario: ${sc.name}`);
+      clearPendingTimers();
+      const targetProfile = sc.patch.profile || 'adult';
+      const profSpec = PATIENT_PROFILES[targetProfile];
+      const base = createDefaultPatientState();
+      const cleanPatch: Partial<PatientState> = {
+        ...sc.patch,
+        profile: targetProfile,
+        weightKg: sc.patch.weightKg ?? profSpec.weightKg,
+        remoteCue: sc.patch.remoteCue ?? '',
+        cprActive: false,
+        morphology: sc.patch.morphology ? { ...base.morphology, ...sc.patch.morphology } : base.morphology,
+        defib: sc.patch.defib
+          ? { ...base.defib, ...sc.patch.defib }
+          : { ...stateRef.current.defib, energyJoules: profSpec.defaultDefibJ, charged: false, charging: false },
+      };
+      applyPatch(cleanPatch, transitionSec, `Scenario: ${sc.name}`, false);
       appendLog('scenario', sc.name, sc.brief);
     },
-    [appendLog, applyPatch]
+    [appendLog, applyPatch, clearPendingTimers]
   );
 
   const chargeDefib = useCallback(() => {
+    if (chargeTimerRef.current !== null) {
+      window.clearTimeout(chargeTimerRef.current);
+      chargeTimerRef.current = null;
+    }
     clinicalAudio.playDefibCharge();
     sync.broadcastAction('charge', stateRef.current.defib.energyJoules);
     applyPatch({ defib: { ...stateRef.current.defib, charging: true, charged: false } });
-    window.setTimeout(() => {
+    chargeTimerRef.current = window.setTimeout(() => {
+      chargeTimerRef.current = null;
       applyPatch({ defib: { ...stateRef.current.defib, charging: false, charged: true } });
     }, 1650);
   }, [applyPatch, sync]);
@@ -296,6 +334,10 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode) {
   const deliverShock = useCallback(() => {
     const cur = stateRef.current;
     if (!cur.defib.charged) return;
+    if (chargeTimerRef.current !== null) {
+      window.clearTimeout(chargeTimerRef.current);
+      chargeTimerRef.current = null;
+    }
 
     shockSignalRef.current += 1;
     clinicalAudio.playDefibShock();
@@ -303,7 +345,7 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode) {
 
     const evaluation = evaluateDefibShock(cur);
     appendLog('shock', `${cur.defib.syncMode ? 'SYNC' : 'DEFIB'} ${cur.defib.energyJoules}J`, evaluation.outcomeMessage);
-    applyPatch(evaluation.patch, 0, evaluation.outcomeMessage);
+    applyPatch(evaluation.patch, 0, evaluation.outcomeMessage, false);
   }, [appendLog, applyPatch, sync]);
 
   const toggleAudio = useCallback(() => {
@@ -335,6 +377,24 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode) {
     applyScenario,
     chargeDefib,
     deliverShock,
-    resetDefault: () => applyPatch(createDefaultPatientState(), 0, 'Reset to Al Nas Default NSR'),
+    resetDefault: () => {
+      clearPendingTimers();
+      const cur = stateRef.current;
+      const base = createDefaultPatientState();
+      const profilePatch = buildProfilePatch(cur.profile || 'adult', base);
+      applyPatch(
+        {
+          ...base,
+          ...profilePatch,
+          skin: cur.skin,
+          remoteOverlay: 'none',
+          remoteTrendsOpen: false,
+          remoteCue: '',
+        },
+        0,
+        `Reset to ${PATIENT_PROFILES[cur.profile || 'adult'].labelEn} NSR`,
+        'rhythm'
+      );
+    },
   };
 }

@@ -144,7 +144,7 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
         {/* Monitor Local Controls: Multi-Lead Switcher + Trends + Alarm Silence */}
         <div className="flex items-center gap-1.5">
           <div
-            className="hidden items-center rounded-md border border-[var(--vp-border)] bg-[var(--vp-surface)] p-0.5 sm:flex"
+            className="flex items-center rounded-md border border-[var(--vp-border)] bg-[var(--vp-surface)] p-0.5"
             role="group"
             aria-label="Simultaneous ECG leads"
           >

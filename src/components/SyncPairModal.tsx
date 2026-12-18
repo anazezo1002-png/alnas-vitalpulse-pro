@@ -35,6 +35,15 @@ export const SyncPairModal: React.FC<SyncPairModalProps> = ({
   const [copied, setCopied] = useState(false);
 
   const pairUrl = buildPairUrl(targetRole);
+  const hostname = typeof window !== 'undefined' ? window.location.hostname : 'localhost';
+  const isPrivateHost =
+    hostname === 'localhost' ||
+    hostname === '127.0.0.1' ||
+    /^192\.168\./.test(hostname) ||
+    /^10\./.test(hostname) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(hostname);
+  const sanitizeRoom = (raw: string) =>
+    raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
 
   useEffect(() => {
     setJoinInput(roomCode);
@@ -67,8 +76,12 @@ export const SyncPairModal: React.FC<SyncPairModalProps> = ({
       onClose={onClose}
       maxWidthClass="w-[min(740px,96dvw)]"
       icon={<QrCode className="h-5 w-5 text-[var(--alnas-cyan)]" />}
-      title="Dual-Device Wi-Fi / Hotspot Pairing & Classroom Sync"
-      subtitle="Scan QR on Android or iPhone to control this monitor live (<15 ms) — works 100% offline on Hotspot"
+      title={isPrivateHost ? 'Dual-Device Wi-Fi / Hotspot Pairing & Classroom Sync' : 'Live Cloud Remote Pairing & Classroom Sync'}
+      subtitle={
+        isPrivateHost
+          ? 'Scan QR on Android or iPhone to control this monitor live (<15 ms) — works 100% offline on Hotspot'
+          : 'Scan QR on any phone or tablet worldwide (Wi-Fi, 4G, 5G) to control this monitor in real time'
+      }
     >
       <div className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-12">
         <div className="flex flex-col items-center justify-center rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] p-4 sm:col-span-5">
@@ -193,13 +206,19 @@ export const SyncPairModal: React.FC<SyncPairModalProps> = ({
                 type="text"
                 value={joinInput}
                 maxLength={8}
-                onChange={(e) => setJoinInput(e.target.value.toUpperCase())}
+                onChange={(e) => setJoinInput(sanitizeRoom(e.target.value))}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && sanitizeRoom(joinInput)) {
+                    onChangeRoomCode(sanitizeRoom(joinInput));
+                  }
+                }}
                 className="font-mono-num flex-1 rounded-md border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2.5 py-1.5 text-sm font-bold text-[var(--vp-text)] uppercase"
               />
               <button
                 type="button"
                 onClick={() => {
-                  if (joinInput.trim()) onChangeRoomCode(joinInput.trim());
+                  const clean = sanitizeRoom(joinInput);
+                  if (clean) onChangeRoomCode(clean);
                 }}
                 className="min-h-[36px] cursor-pointer rounded-md bg-[#005a9c] px-4 text-xs font-bold text-white hover:bg-[#0077b6]"
               >
@@ -211,11 +230,30 @@ export const SyncPairModal: React.FC<SyncPairModalProps> = ({
           <div className="rounded-md border border-[var(--alnas-cyan)]/40 bg-[var(--vp-active-bg)] p-3 text-xs leading-relaxed text-[var(--vp-text)]">
             <div className="mb-1 flex items-center gap-1.5 font-bold text-[var(--alnas-cyan-strong)]">
               <Info className="h-4 w-4 shrink-0" />
-              Zero-Internet Offline Pairing (Hotspot &amp; Classroom Mode)
+              {isPrivateHost
+                ? 'Zero-Internet Offline Pairing (Hotspot & Classroom Mode)'
+                : 'Live Cloud Classroom Sync (Any Phone, Tablet, or Projector)'}
             </div>
             <p className="text-[var(--vp-muted)]">
-              Connect both devices to the same Wi-Fi or your phone&apos;s <strong className="text-[var(--vp-text)]">Personal Hotspot</strong> (zero mobile data required, supports Android, iPhone, and up to 50 student monitors). Active LAN IP:{' '}
-              <code className="font-mono-num text-[var(--alnas-cyan-strong)]">{networkInfo?.primaryIp || 'localhost'}</code>.
+              {isPrivateHost ? (
+                <>
+                  Connect both devices to the same Wi-Fi or your phone&apos;s{' '}
+                  <strong className="text-[var(--vp-text)]">Personal Hotspot</strong> (zero mobile data required,
+                  supports Android, iPhone, and up to 50 student monitors). Active LAN IP:{' '}
+                  <code className="font-mono-num text-[var(--alnas-cyan-strong)]">
+                    {networkInfo?.primaryIp || 'localhost'}
+                  </code>
+                  .
+                </>
+              ) : (
+                <>
+                  Each instructor gets an isolated 4-character room code (currently{' '}
+                  <code className="font-mono-num text-[var(--alnas-cyan-strong)]">{roomCode}</code>). Multiple doctors
+                  and up to 50 student monitors can run simultaneously on{' '}
+                  <code className="font-mono-num text-[var(--alnas-cyan-strong)]">{hostname}</code> with zero
+                  interference.
+                </>
+              )}
             </p>
           </div>
         </div>

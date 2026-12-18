@@ -4,6 +4,7 @@
  * Atropine failure in infranodal Mobitz II / CHB, MgSO4 terminating Torsades, Calcium reversing HyperK).
  */
 import type { ClinicalScenario, PatientState } from '../types/monitor';
+import { PATIENT_PROFILES } from './patientProfiles';
 
 export interface DrugDefinition {
   id: string;
@@ -98,19 +99,24 @@ export const DRUGS: DrugDefinition[] = [
 ];
 
 export function computeDrugEffect(drugId: string, state: PatientState): DrugEffectResult {
+  const prof = PATIENT_PROFILES[state.profile || 'adult'];
+  const doseText = getDynamicDrugDose(drugId, state.weightKg, state.profile !== 'adult');
+
   switch (drugId) {
     case 'adenosine': {
       if (state.rhythm === 'svt') {
         return {
           effective: true,
-          message: 'Adenosine 6 mg IV → Transient 3.5s AV nodal pause followed by conversion to NSR!',
+          message: `Adenosine ${doseText} IV → Transient 3.2s AV nodal pause followed by conversion to NSR!`,
           immediatePatch: { rhythm: 'asystole', hr: 0 },
           delayedPatch: {
             rhythm: 'nsr',
-            hr: 82,
-            sbp: Math.max(state.sbp, 118),
-            dbp: Math.max(state.dbp, 74),
+            hr: prof.defaultHr,
+            sbp: Math.max(state.sbp, prof.defaultSbp),
+            dbp: Math.max(state.dbp, prof.defaultDbp),
             pulseless: false,
+            abpVariant: 'normal',
+            morphology: { ...state.morphology, qrsWidthMs: 90 },
           },
           delayMs: 3200,
           transitionSec: 0,
@@ -174,28 +180,44 @@ export function computeDrugEffect(drugId: string, state: PatientState): DrugEffe
       if (state.rhythm === 'vtach_mono' || state.rhythm === 'vtach_poly') {
         return {
           effective: true,
-          message: 'Amiodarone 150 mg IV → Terminates VTach and restores Sinus Rhythm.',
+          message: `Amiodarone ${doseText} IV → Terminates VTach and restores Sinus Rhythm.`,
           immediatePatch: {
             rhythm: 'nsr',
-            hr: 84,
-            sbp: Math.max(96, state.sbp + 14),
-            dbp: Math.max(60, state.dbp + 8),
+            hr: prof.defaultHr,
+            sbp: Math.max(prof.sbpMin + 12, state.sbp + 14),
+            dbp: Math.max(Math.round(prof.defaultDbp * 0.85), state.dbp + 8),
             pulseless: false,
+            abpVariant: 'normal',
+            morphology: { ...state.morphology, qrsWidthMs: 90 },
           },
           transitionSec: 5,
+        };
+      }
+      if (state.rhythm === 'jet') {
+        return {
+          effective: true,
+          message: `Amiodarone ${doseText} IV → Controls post-op Junctional Ectopic Tachycardia & restores AV synchrony!`,
+          immediatePatch: {
+            rhythm: 'nsr',
+            hr: Math.max(prof.defaultHr, Math.min(130, state.hr - 75)),
+            sbp: Math.max(prof.defaultSbp - 6, state.sbp + 18),
+            dbp: Math.max(prof.defaultDbp - 4, state.dbp + 10),
+            abpVariant: 'normal',
+          },
+          transitionSec: 6,
         };
       }
       if (state.rhythm === 'afib' || state.rhythm === 'aflutter') {
         return {
           effective: true,
-          message: 'Amiodarone slows ventricular response rate in AFib/AFlutter.',
+          message: `Amiodarone ${doseText} slows ventricular response rate in AFib/AFlutter.`,
           immediatePatch: { hr: Math.max(76, state.hr - 38) },
           transitionSec: 8,
         };
       }
       return {
         effective: true,
-        message: 'Amiodarone loaded (300 mg IV); ready to enhance defibrillation success on next shock.',
+        message: `Amiodarone loaded (${doseText}); ready to enhance defibrillation success on next shock.`,
         transitionSec: 0,
       };
     }
@@ -482,6 +504,8 @@ export const CLINICAL_SCENARIOS: ClinicalScenario[] = [
     brief: '62M collapses in ER triage. Coarse VFib on monitor, pulseless, apneic. Requires immediate 200J Defib + CPR + Epi.',
     transitionSec: 0,
     patch: {
+      profile: 'adult',
+      weightKg: 70,
       patientLabel: 'Code Blue · 62M Collapsed in ER',
       rhythm: 'vfib_coarse',
       hr: 0,
@@ -518,6 +542,8 @@ export const CLINICAL_SCENARIOS: ClinicalScenario[] = [
     brief: '34F with sudden palpitations, diaphoresis, BP 78/48, HR 220. Try Adenosine 6 mg or Synchronized Cardioversion!',
     transitionSec: 3,
     patch: {
+      profile: 'adult',
+      weightKg: 70,
       patientLabel: 'ER Resus 02 · 34F Palpitations',
       rhythm: 'svt',
       hr: 220,
@@ -540,6 +566,8 @@ export const CLINICAL_SCENARIOS: ClinicalScenario[] = [
     brief: '58M crushing chest pain, inferior ST elevation (II, III, aVF) complicated by RCA-territory CHB at 34 bpm. Needs TCP!',
     transitionSec: 5,
     patch: {
+      profile: 'adult',
+      weightKg: 70,
       patientLabel: 'Cath Lab Hold · 58M Chest Pain',
       rhythm: 'avb_3',
       hr: 34,
@@ -590,6 +618,8 @@ export const CLINICAL_SCENARIOS: ClinicalScenario[] = [
     brief: '71M missed 3 dialysis sessions. Broadened QRS, giant peaked T waves, nearing sine wave. Give Calcium Gluconate!',
     transitionSec: 4,
     patch: {
+      profile: 'adult',
+      weightKg: 70,
       patientLabel: 'ICU Bed 07 · 71M Missed Dialysis',
       rhythm: 'hyperkalemia',
       hr: 46,
@@ -638,6 +668,8 @@ export const CLINICAL_SCENARIOS: ClinicalScenario[] = [
     brief: '66F urosepsis: Temp 39.4°C, BP 72/40 (MAP 51), AFib 154 bpm, Lactate 5.8. Needs Fluid Bolus + Norepinephrine!',
     transitionSec: 8,
     patch: {
+      profile: 'adult',
+      weightKg: 70,
       patientLabel: 'MICU Bed 02 · 66F Urosepsis',
       rhythm: 'afib',
       hr: 154,
@@ -676,6 +708,8 @@ export const CLINICAL_SCENARIOS: ClinicalScenario[] = [
     brief: '26M intubated severe asthma: Shark-fin capnogram, bilateral wheezes, high PIP (46) with normal Pplat on Ventilator!',
     transitionSec: 4,
     patch: {
+      profile: 'adult',
+      weightKg: 70,
       patientLabel: 'ICU Bed 09 · 26M Status Asthmaticus',
       rhythm: 'sinus_tachy',
       hr: 134,
@@ -722,6 +756,8 @@ export const CLINICAL_SCENARIOS: ClinicalScenario[] = [
     brief: '49F on Haloperidol + Amiodarone with K⁺ 2.8, Mg²⁺ 1.1 → twisting spindle VTach at 230 bpm! Give MgSO₄ 2 g or Defib!',
     transitionSec: 2,
     patch: {
+      profile: 'adult',
+      weightKg: 70,
       patientLabel: 'CCU Bed 05 · 49F Syncope',
       rhythm: 'torsades',
       hr: 230,
@@ -755,6 +791,8 @@ export const CLINICAL_SCENARIOS: ClinicalScenario[] = [
     brief: '41M trauma on ventilator: Sudden Peak & Plateau pressure spike, absent right breath sounds, organized Sinus 126 but FLATLINE ABP/Pleth!',
     transitionSec: 3,
     patch: {
+      profile: 'adult',
+      weightKg: 70,
       patientLabel: 'Trauma Bay 1 · 41M MVC',
       rhythm: 'pea',
       hr: 126,

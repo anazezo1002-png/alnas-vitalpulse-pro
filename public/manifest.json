@@ -1,11 +1,11 @@
 {
-  "name": "VitalPulse Pro — Clinical ICU & Arrhythmia Simulator",
-  "short_name": "VitalPulse",
-  "description": "Real-time dual-device ICU patient monitor, arrhythmia synthesizer, defibrillator, pharmacology & ventilator simulator.",
+  "name": "Al Nas VitalPulse Pro — Cardiac ICU & PICU Clinical Simulator",
+  "short_name": "Al Nas VitalPulse",
+  "description": "Real-time dual-device ICU & PICU patient monitor, 32-arrhythmia synthesizer, defibrillator, pharmacology & ventilator simulator.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#06090f",
-  "theme_color": "#06090f",
+  "background_color": "#080b11",
+  "theme_color": "#005a9c",
   "orientation": "any",
   "icons": [
     {
