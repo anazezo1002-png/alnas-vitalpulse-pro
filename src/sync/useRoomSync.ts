@@ -201,7 +201,7 @@ export function useRoomSync({
       const client = mqtt.connect(brokerUrl, {
         clientId: `${clientId}_${Date.now().toString(36).slice(-4)}`,
         clean: true,
-        connectTimeout: 5500,
+        connectTimeout: 12_000,
         keepalive: 25,
         reconnectPeriod: 3500,
         will: {
@@ -224,7 +224,7 @@ export function useRoomSync({
           mqttRef.current = null;
           connectCloudMqtt(brokerIndex + 1);
         }
-      }, 6000);
+      }, 14_000);
 
       const publishPresence = (needState = false) => {
         if (client.connected) {
@@ -239,9 +239,10 @@ export function useRoomSync({
         if (disposed) return;
         openedOnce = true;
         window.clearTimeout(failoverTimer);
-        setStatus('connected');
-        setTransport('cloud-wss');
         client.subscribe([stateTopic, actionTopic, presenceTopic], () => {
+          if (disposed) return;
+          setStatus('connected');
+          setTransport('cloud-wss');
           publishPresence(true);
         });
         if (presenceTimer !== null) window.clearInterval(presenceTimer);
