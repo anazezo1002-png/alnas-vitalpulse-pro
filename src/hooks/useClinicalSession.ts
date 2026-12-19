@@ -21,15 +21,16 @@ import { evaluateDefibShock } from '../engine/defibEngine';
 import { buildProfilePatch, PATIENT_PROFILES } from '../engine/patientProfiles';
 import { computeVentTelemetry, createDefaultVentState, normalizeVentState } from '../engine/ventilator';
 import { computeCardiopulmPatch, COUPLED_ICU_CASES } from '../engine/cardiopulmCoupling';
-import { clinicalAudio } from '../engine/audioEngine';
+import { clinicalAudio, type AudioMixerSettings } from '../engine/audioEngine';
 import { arbitrateAlarmAudio, dragerAudio, type VentAlarmSeverity } from '../engine/dragerAudioEngine';
 import { useRoomSync } from '../sync/useRoomSync';
 
 const MAX_TREND_POINTS = 180; // 3 full minutes of 1 Hz clinical telemetry history
 
-export function useClinicalSession(roomCode: string, viewMode: ViewMode) {
+export function useClinicalSession(roomCode: string, viewMode: ViewMode, ventModalOpen = false) {
   const [state, setState] = useState<PatientState>(() => createDefaultPatientState());
   const [audioOn, setAudioOn] = useState(false);
+  const [audioMixer, setAudioMixer] = useState<AudioMixerSettings>(() => clinicalAudio.getMixer());
   const [lastToast, setLastToast] = useState<string | null>(null);
   const [transitionCountdownSec, setTransitionCountdownSec] = useState(0);
   const [codeLog, setCodeLog] = useState<CodeLogEntry[]>([]);
@@ -56,8 +57,13 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode) {
       window.clearTimeout(chargeTimerRef.current);
       chargeTimerRef.current = null;
     }
+    clinicalAudio.stopDefibReadyTone();
     pendingDrugTimersRef.current.forEach((id) => window.clearTimeout(id));
     pendingDrugTimersRef.current = [];
+  }, []);
+
+  useEffect(() => {
+    return clinicalAudio.subscribeMixer(setAudioMixer);
   }, []);
 
   const appendLog = useCallback((category: CodeLogEntry['category'], title: string, detail = '') => {
@@ -245,16 +251,20 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode) {
       cardiacMuted: state.alarmsMuted,
       ventAudioPaused: ventAudioPausedSec > 0,
       ventEnabled: state.vent.enabled || viewMode === 'ventilator' || viewMode === 'dual_icu',
+      ventModalOpen,
     });
     clinicalAudio.syncAlarmLoop(decision.playCardiac, false);
     dragerAudio.syncVentAlarmLoop(decision.playVent, false);
   }, [
     audioOn,
+    audioMixer.cardiacAlarms,
+    audioMixer.ventAlarms,
     state.alarmsMuted,
     state.vent.enabled,
     topSeverity,
     ventTopSeverity,
     ventAudioPausedSec,
+    ventModalOpen,
     viewMode,
   ]);
 
@@ -363,10 +373,25 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode) {
             stElevationMm: rhythmId === 'stemi' ? 4.0 : 0,
             stemiTerritory: rhythmId === 'stemi' ? 'anterior' : cur.morphology.stemiTerritory,
             potassium: rhythmId === 'hyperkalemia' ? 7.4 : cur.morphology.potassium > 6 ? 4.2 : cur.morphology.potassium,
-            qtFactor: rhythmId === 'long_qt' ? 1.6 : 1.0,
+            qtFactor: rhythmId === 'long_qt' ? 1.68 : 1.0,
+            prIntervalMs: rhythmId === 'avb_1' ? 280 : rhythmId === 'wpw' ? 88 : 160,
+            avRatio: rhythmId === 'avb_2_m2' ? 3 : rhythmId === 'aflutter' ? 2 : cur.morphology.avRatio,
+            displayMode:
+              rhythmId === 'brugada' && cur.morphology.displayMode === 'single'
+                ? 'dual_ii_v1'
+                : cur.morphology.displayMode,
             qrsWidthMs:
-              rhythmId === 'vtach_mono' || rhythmId === 'vtach_poly' || rhythmId === 'avb_3' || rhythmId === 'paced_v'
+              rhythmId === 'agonal'
+                ? 240
+                : rhythmId === 'vtach_mono' ||
+                  rhythmId === 'vtach_poly' ||
+                  rhythmId === 'avb_3' ||
+                  rhythmId === 'paced_v' ||
+                  rhythmId === 'paced_av' ||
+                  rhythmId === 'idioventricular'
                 ? 150
+                : rhythmId === 'wpw' || rhythmId === 'avb_2_m2'
+                ? 130
                 : 90,
           },
         },
@@ -443,6 +468,7 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode) {
     applyPatch({ defib: { ...stateRef.current.defib, charging: true, charged: false } });
     chargeTimerRef.current = window.setTimeout(() => {
       chargeTimerRef.current = null;
+      clinicalAudio.startDefibReadyTone();
       applyPatch({ defib: { ...stateRef.current.defib, charging: false, charged: true } });
     }, 1650);
   }, [applyPatch, sync]);
@@ -471,6 +497,10 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode) {
       if (!next) dragerAudio.stopAll();
       return next;
     });
+  }, []);
+
+  const updateAudioMixer = useCallback((patch: Partial<AudioMixerSettings>) => {
+    clinicalAudio.updateMixer(patch);
   }, []);
 
   /** Originator-only Dräger ventilator update with optional live Cardiopulmonary Coupling. */
@@ -608,6 +638,8 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode) {
     shockSignalRef,
     audioOn,
     toggleAudio,
+    audioMixer,
+    updateAudioMixer,
     lastToast,
     transitionCountdownSec,
     codeLog,

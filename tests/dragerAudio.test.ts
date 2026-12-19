@@ -7,6 +7,7 @@ import {
   getIecVentMelody,
   IEC_VENT_FREQS,
 } from '../src/engine/dragerAudioEngine';
+import { clinicalAudio, DEFAULT_AUDIO_MIXER, IEC_CARDIAC_FREQS } from '../src/engine/audioEngine';
 
 describe('Dräger Acoustic Engine & IEC 60601-1-8 Alarm Arbiter', () => {
   it('defines exact IEC 60601-1-8 Annex F Ventilation melodies (High 5-note C-A-F-A-F, Medium 3-note C-A-F, Low E-C)', () => {
@@ -99,5 +100,34 @@ describe('Dräger Acoustic Engine & IEC 60601-1-8 Alarm Arbiter', () => {
       ventEnabled: true,
     });
     expect(cardiacMuted).toEqual({ playCardiac: 'none', playVent: 'medium' });
+  });
+
+  it('supports Dräger Ventilator modal audio arbitration and independent AudioMixer per-channel muting', () => {
+    // Opening Ventilator Modal in Studio mode activates Dräger alarm arbitration!
+    const modalAlarm = arbitrateAlarmAudio({
+      viewMode: 'studio',
+      cardiacSeverity: 'none',
+      ventSeverity: 'high',
+      cardiacMuted: false,
+      ventAudioPaused: false,
+      ventEnabled: false,
+      ventModalOpen: true,
+    });
+    expect(modalAlarm).toEqual({ playCardiac: 'none', playVent: 'high' });
+
+    // Cardiac IEC ascending melody is acoustically distinct from Ventilation descending melody
+    expect(IEC_CARDIAC_FREQS.C6).toBeGreaterThan(IEC_CARDIAC_FREQS.C5);
+    expect(IEC_VENT_FREQS.C5).toBeGreaterThan(IEC_VENT_FREQS.F4);
+
+    // Independent per-channel AudioMixer toggles HR beep, CPR metronome, and Auto-Mute HR during CPR cleanly
+    expect(DEFAULT_AUDIO_MIXER.autoMuteQrsDuringCpr).toBe(true);
+    clinicalAudio.updateMixer({ qrsBeep: false, cprMetronome: true, ventBreath: false });
+    const m = clinicalAudio.getMixer();
+    expect(m.qrsBeep).toBe(false);
+    expect(m.cprMetronome).toBe(true);
+    expect(m.ventBreath).toBe(false);
+    expect(m.ventAlarms).toBe(true);
+    // Restore defaults for cleanliness
+    clinicalAudio.updateMixer(DEFAULT_AUDIO_MIXER);
   });
 });

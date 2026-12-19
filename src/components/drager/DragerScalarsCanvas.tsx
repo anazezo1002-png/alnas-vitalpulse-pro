@@ -194,9 +194,11 @@ export const DragerScalarsCanvas: React.FC<DragerScalarsCanvasProps> = ({
         }
 
         if (steps > 0) {
-          // Drive zero-allocation pneumatic airflow audio when active
+          // Drive zero-allocation pink-filtered Dräger pneumatic & HFO audio (profile-normalized!)
           dragerAudio.updatePneumaticFlow(latestFlow, {
-            active: cur.audioActive && cur.vent.pathology !== 'disconnect',
+            active: cur.audioActive,
+            profile: cur.profile,
+            pathology: cur.vent.pathology,
             isHfo: cur.vent.mode === 'PC-HFO',
             hfoFreqHz: cur.vent.hfoFreqHz,
             leakPercent: cur.vent.leakPercent,

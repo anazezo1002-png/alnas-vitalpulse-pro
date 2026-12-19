@@ -11,6 +11,7 @@ import {
   GraduationCap,
   Moon,
   QrCode,
+  Sliders,
   Sun,
   User,
   Volume2,
@@ -32,6 +33,7 @@ import { LabsAndAudioPanel } from './components/LabsAndAudioPanel';
 import { CodeLogModal } from './components/CodeLogModal';
 import { QuizModePanel } from './components/QuizModePanel';
 import { SyncPairModal } from './components/SyncPairModal';
+import { AudioMixerModal } from './components/AudioMixerModal';
 import { DragerVentView } from './components/drager/DragerVentView';
 import { DualCardiopulmView } from './components/drager/DualCardiopulmView';
 
@@ -61,7 +63,6 @@ export const App: React.FC = () => {
   const [beatPulsing, setBeatPulsing] = useState(false);
 
   const { scheme, toggleColorScheme } = useColorScheme();
-  const session = useClinicalSession(roomCode, viewMode);
 
   // Clinical drawers & native <dialog> modals
   const [showTrends, setShowTrends] = useState(false);
@@ -71,6 +72,9 @@ export const App: React.FC = () => {
   const [showCodeLog, setShowCodeLog] = useState(false);
   const [showQuiz, setShowQuiz] = useState(false);
   const [showSyncPair, setShowSyncPair] = useState(false);
+  const [showAudioMixer, setShowAudioMixer] = useState(false);
+
+  const session = useClinicalSession(roomCode, viewMode, showVent);
 
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -237,19 +241,30 @@ export const App: React.FC = () => {
                 )}
               </button>
 
-              <button
-                type="button"
-                onClick={session.toggleAudio}
-                aria-label={session.audioOn ? 'Mute monitor audio' : 'Enable monitor audio'}
-                className={`flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-md border px-2.5 text-[13px] font-semibold transition sm:px-3 ${
-                  session.audioOn
-                    ? 'border-[var(--alnas-emerald)]/60 bg-[var(--vp-ok-bg)] text-[var(--alnas-emerald)]'
-                    : 'border-[var(--vp-border)] bg-[var(--vp-raised)] text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
-                }`}
-              >
-                {session.audioOn ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
-                <span className="hidden sm:inline">{session.audioOn ? 'Sound On' : 'Muted'}</span>
-              </button>
+              <div className="flex items-center overflow-hidden rounded-md border border-[var(--vp-border)] bg-[var(--vp-raised)]">
+                <button
+                  type="button"
+                  onClick={session.toggleAudio}
+                  aria-label={session.audioOn ? 'Mute monitor audio' : 'Enable monitor audio'}
+                  className={`flex min-h-[38px] cursor-pointer items-center gap-1.5 px-2.5 text-[13px] font-semibold transition sm:px-3 ${
+                    session.audioOn
+                      ? 'bg-[var(--vp-ok-bg)] text-[var(--alnas-emerald)]'
+                      : 'text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
+                  }`}
+                >
+                  {session.audioOn ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+                  <span className="hidden sm:inline">{session.audioOn ? 'Sound On' : 'Muted'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowAudioMixer(true)}
+                  aria-label="Open Clinical Audio Mixer"
+                  title="Audio Mixer — Mute HR Beep, CPR, Alarms & Dräger independently"
+                  className="flex min-h-[38px] min-w-[36px] cursor-pointer items-center justify-center border-l border-[var(--vp-border)] px-2 text-[var(--vp-muted)] transition hover:bg-[var(--vp-surface)] hover:text-[var(--alnas-cyan-strong)]"
+                >
+                  <Sliders className="h-4 w-4" />
+                </button>
+              </div>
 
               <button
                 type="button"
@@ -375,6 +390,8 @@ export const App: React.FC = () => {
                     onToggleTrends={handleToggleTrends}
                     onBeatPulse={handleBeatPulse}
                     onToggleMuteAlarms={() => session.applyPatch({ alarmsMuted: !session.state.alarmsMuted })}
+                    qrsBeepMuted={!session.audioMixer.qrsBeep}
+                    onToggleQrsBeep={() => session.updateAudioMixer({ qrsBeep: !session.audioMixer.qrsBeep })}
                     onUpdateDefib={(p, msg) =>
                       session.applyPatch({ defib: { ...session.state.defib, ...p } }, 0, msg)
                     }
@@ -432,6 +449,8 @@ export const App: React.FC = () => {
                   onToggleTrends={handleToggleTrends}
                   onBeatPulse={handleBeatPulse}
                   onToggleMuteAlarms={() => session.applyPatch({ alarmsMuted: !session.state.alarmsMuted })}
+                  qrsBeepMuted={!session.audioMixer.qrsBeep}
+                  onToggleQrsBeep={() => session.updateAudioMixer({ qrsBeep: !session.audioMixer.qrsBeep })}
                   onUpdateDefib={(p, msg) =>
                     session.applyPatch({ defib: { ...session.state.defib, ...p } }, 0, msg)
                   }
@@ -488,6 +507,8 @@ export const App: React.FC = () => {
                   onToggleTrends={handleToggleTrends}
                   onBeatPulse={handleBeatPulse}
                   onToggleMuteAlarms={() => session.applyPatch({ alarmsMuted: !session.state.alarmsMuted })}
+                  qrsBeepMuted={!session.audioMixer.qrsBeep}
+                  onToggleQrsBeep={() => session.updateAudioMixer({ qrsBeep: !session.audioMixer.qrsBeep })}
                   onUpdateDefib={(p, msg) =>
                     session.applyPatch({ defib: { ...session.state.defib, ...p } }, 0, msg)
                   }
@@ -569,6 +590,7 @@ export const App: React.FC = () => {
         weightKg={session.state.weightKg}
         etco2={session.state.etco2}
         isDarkTheme={scheme === 'dark'}
+        audioActive={session.audioOn}
         onChangeVent={(vp) => session.updateVent(vp)}
         onExpandFullDrager={() => setViewMode('ventilator')}
         onClose={() => handleCloseOverlayModal('ventilator')}
@@ -598,6 +620,15 @@ export const App: React.FC = () => {
         networkInfo={session.sync.networkInfo}
         buildPairUrl={session.sync.buildPairUrl}
         onClose={() => setShowSyncPair(false)}
+      />
+
+      <AudioMixerModal
+        open={showAudioMixer}
+        audioOn={session.audioOn}
+        mixer={session.audioMixer}
+        onToggleMasterAudio={session.toggleAudio}
+        onUpdateMixer={session.updateAudioMixer}
+        onClose={() => setShowAudioMixer(false)}
       />
 
       {/* NON-MODAL BLIND OSCE QUIZ PANEL */}

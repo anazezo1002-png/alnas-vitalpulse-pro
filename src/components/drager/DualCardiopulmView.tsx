@@ -35,6 +35,8 @@ interface DualCardiopulmViewProps {
   onToggleTrends: () => void;
   onBeatPulse: () => void;
   onToggleMuteAlarms: () => void;
+  qrsBeepMuted?: boolean;
+  onToggleQrsBeep?: () => void;
   onUpdateDefib: (patch: Partial<DefibState>, reason?: string) => void;
   onCharge: () => void;
   onDeliverShock: () => void;
@@ -67,6 +69,8 @@ export const DualCardiopulmView: React.FC<DualCardiopulmViewProps> = ({
   onToggleTrends,
   onBeatPulse,
   onToggleMuteAlarms,
+  qrsBeepMuted,
+  onToggleQrsBeep,
   onUpdateDefib,
   onCharge,
   onDeliverShock,
@@ -189,6 +193,8 @@ export const DualCardiopulmView: React.FC<DualCardiopulmViewProps> = ({
             onToggleTrends={onToggleTrends}
             onBeatPulse={onBeatPulse}
             onToggleMuteAlarms={onToggleMuteAlarms}
+            qrsBeepMuted={qrsBeepMuted}
+            onToggleQrsBeep={onToggleQrsBeep}
             onUpdateDefib={onUpdateDefib}
             onCharge={onCharge}
             onDeliverShock={onDeliverShock}

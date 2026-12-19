@@ -1,9 +1,12 @@
 /**
- * Continuous-time mathematical ECG Waveform Synthesizer (0–450 BPM unrestricted).
- * Uses phase-accumulated composite Gaussian wave modeling + arrhythmia state machine +
- * 12-Lead projection + STEMI territory + K+ toxicity + pacing capture + artifacts.
+ * Continuous-time Physiologically Exact ECG Waveform Synthesizer (0–450 BPM unrestricted).
+ * Uses true-millisecond wave durations (preventing slow-HR stretching & AFib/Sinus-Pause distortion),
+ * authentic 32-arrhythmia electrophysiology (true Wenckebach constant P-P, Mobitz II, CHB/JET AV
+ * dissociation, WPW delta wave, smooth 300 bpm AFlutter sawtooth, Torsades 3D ribbon spindle,
+ * J-point tombstone STEMI, un-inverted V1 Brugada Type-1, Wellens, Long QT, HyperK+ tented T/sine,
+ * razor VVI/DDD pacing spikes), plus 12-Lead projection and artifacts.
  */
-import type { PatientState, StemiTerritory } from '../types/monitor';
+import type { PatientState, RhythmId, StemiTerritory } from '../types/monitor';
 
 export interface EcgStepResult {
   voltageMv: number;
@@ -72,30 +75,47 @@ function hashNoise(seed: number): number {
   return (s - Math.floor(s)) * 2 - 1;
 }
 
+/** Smooth continuous negative sawtooth flutter wave (~300 bpm, zero vertical discontinuity). */
+function smoothFlutterSawtooth(phase: number): number {
+  const p = ((phase % 1) + 1) % 1;
+  if (p < 0.72) {
+    // Bold gradual concave downward slope characteristic of typical CCW atrial flutter in II/III/aVF
+    const u = p / 0.72;
+    return 0.17 - 0.41 * Math.pow(u, 0.85);
+  }
+  // Smooth sharp sinusoidal recovery upstroke
+  const u = (p - 0.72) / 0.28;
+  return -0.24 + 0.41 * (0.5 - 0.5 * Math.cos(Math.PI * u));
+}
+
 export class EcgSynthesizer {
   private timeSec = 0;
-  private beatPhase = 0;
-  private atrialPhase = 0;
+  private beatElapsedSec = 0;
+  private currentBeatDurationSec = 0.8;
+  private atrialElapsedSec = 0;
   private pacerPhase = 0;
   private beatIndex = 0;
+  private lastRhythm: RhythmId | null = null;
   private lastRPeakBeat = -1;
   private lastPacerBeat = -1;
-  private currentRrJitter = 1.0;
   private currentBeatIsPvc = false;
   private currentBeatDropped = false;
+  private currentPrMs = 160;
   private shockArtifactRemaining = 0;
 
   public reset(): void {
     this.timeSec = 0;
-    this.beatPhase = 0;
-    this.atrialPhase = 0;
+    this.beatElapsedSec = 0;
+    this.currentBeatDurationSec = 0.8;
+    this.atrialElapsedSec = 0;
     this.pacerPhase = 0;
     this.beatIndex = 0;
+    this.lastRhythm = null;
     this.lastRPeakBeat = -1;
     this.lastPacerBeat = -1;
-    this.currentRrJitter = 1.0;
     this.currentBeatIsPvc = false;
     this.currentBeatDropped = false;
+    this.currentPrMs = 160;
     this.shockArtifactRemaining = 0;
   }
 
@@ -108,6 +128,15 @@ export class EcgSynthesizer {
     this.timeSec += dt;
     const t = this.timeSec;
     const { rhythm, morphology, defib } = state;
+
+    // Reset beat cycle cleanly on rhythm change so new rhythm starts crisp on beat 0
+    if (this.lastRhythm !== rhythm) {
+      this.lastRhythm = rhythm;
+      this.beatIndex = 0;
+      this.beatElapsedSec = 0;
+      this.lastRPeakBeat = -1;
+      this.prepareBeat(state, false);
+    }
 
     // Lead-off artifact overrides trace with realistic flat/buzz line
     if (morphology.artifact === 'lead_off') {
@@ -134,28 +163,45 @@ export class EcgSynthesizer {
       ? Math.max(defib.pacerRate, state.hr)
       : Math.max(0, Math.min(450, state.hr));
 
-    // Advance beat phase smoothly (even at 400–450 BPM!)
-    const baseFreqHz = effectiveHr / 60;
-    const stepFreq =
-      rhythm === 'sinus_arrhythmia'
-        ? baseFreqHz * (1 + 0.16 * Math.sin(2 * Math.PI * (Math.max(6, state.rr) / 60) * t))
-        : baseFreqHz / Math.max(0.45, this.currentRrJitter);
+    // Keep beat duration synced smoothly when user drags HR slider on regular rhythms
+    const nominalDur = this.computeNominalBeatDuration(state, effectiveHr, tcpCapturing);
+    if (
+      rhythm !== 'afib' &&
+      rhythm !== 'mat' &&
+      rhythm !== 'vtach_poly' &&
+      rhythm !== 'sinus_pause'
+    ) {
+      this.currentBeatDurationSec = nominalDur;
+    }
 
     let rPeak = false;
     let pacerSpike = false;
 
-    if (effectiveHr > 0.5 && rhythm !== 'asystole' && rhythm !== 'vfib_coarse' && rhythm !== 'vfib_fine') {
-      this.beatPhase += dt * stepFreq;
-      if (this.beatPhase >= 1.0) {
-        this.beatPhase -= Math.floor(this.beatPhase);
+    const hasOrganizedBeats =
+      effectiveHr > 0.5 &&
+      rhythm !== 'asystole' &&
+      rhythm !== 'vfib_coarse' &&
+      rhythm !== 'vfib_fine';
+
+    if (hasOrganizedBeats) {
+      this.beatElapsedSec += dt;
+      if (this.beatElapsedSec >= this.currentBeatDurationSec) {
+        this.beatElapsedSec = this.beatElapsedSec % Math.max(0.08, this.currentBeatDurationSec);
         this.beatIndex += 1;
-        this.prepareNextBeat(state);
+        this.prepareBeat(state, tcpCapturing);
       }
     }
 
     // Independent atrial phase for Complete Heart Block (3rd degree), JET (AV dissociation), & AFlutter
-    const atrialBpm = rhythm === 'aflutter' ? 300 : rhythm === 'jet' ? 115 : 78;
-    this.atrialPhase = (this.atrialPhase + dt * (atrialBpm / 60)) % 1.0;
+    const flutterRatio = Math.max(2, Math.min(4, Math.round(morphology.avRatio || 2)));
+    const atrialBpm =
+      rhythm === 'aflutter'
+        ? Math.max(240, Math.min(340, effectiveHr * flutterRatio))
+        : rhythm === 'jet'
+        ? 112
+        : 76;
+    const atrialPeriodSec = 60 / atrialBpm;
+    this.atrialElapsedSec = (this.atrialElapsedSec + dt) % atrialPeriodSec;
 
     // Independent TCP pacer phase when TCP is enabled
     let tcpSpikeVoltage = 0;
@@ -165,29 +211,35 @@ export class EcgSynthesizer {
         this.pacerPhase -= Math.floor(this.pacerPhase);
         this.lastPacerBeat += 1;
       }
-      if (this.pacerPhase < 0.014) {
-        tcpSpikeVoltage = 1.65;
+      if (this.pacerPhase < 0.008) {
+        tcpSpikeVoltage = 1.75;
         pacerSpike = true;
       }
     }
 
-    // Compute pure Lead II cardiac voltage
-    let baseII = this.computeBaseLeadII(state, effectiveHr, tcpCapturing);
+    // Compute QRS anchor time inside current beat (in seconds)
+    const qrsTimeSec = this.getQrsAnchorSec(state, tcpCapturing);
+    const dtMs = (this.beatElapsedSec - qrsTimeSec) * 1000;
 
-    // Add non-capturing TCP spike if TCP is on but below threshold
+    // Flag native VVI / DDD pacing spikes cleanly for monitor marker rendering
+    if (!tcpCapturing && (rhythm === 'paced_v' || rhythm === 'paced_av')) {
+      if (dtMs >= -46 && dtMs <= -39) pacerSpike = true;
+      if (rhythm === 'paced_av' && dtMs >= -184 && dtMs <= -177) pacerSpike = true;
+    }
+
+    // Compute pure Lead II cardiac voltage
+    let baseII = this.computeBaseLeadII(state, effectiveHr, tcpCapturing, qrsTimeSec, atrialPeriodSec);
+
+    // Add non-capturing TCP spike if TCP is on but below capture threshold
     if (defib.pacerActive && !tcpCapturing && tcpSpikeVoltage > 0) {
       baseII += tcpSpikeVoltage;
     }
 
-    // Detect R-peak crossing cleanly once per beat (used for pulse tone, Pleth coupling, SYNC markers)
-    const rPeakWindow = this.getRPeakPhase(state, tcpCapturing);
+    // Detect R-peak crossing cleanly once per conducted beat
     if (
       !this.currentBeatDropped &&
-      effectiveHr > 0.5 &&
-      rhythm !== 'asystole' &&
-      rhythm !== 'vfib_coarse' &&
-      rhythm !== 'vfib_fine' &&
-      this.beatPhase >= rPeakWindow &&
+      hasOrganizedBeats &&
+      this.beatElapsedSec >= qrsTimeSec &&
       this.lastRPeakBeat !== this.beatIndex
     ) {
       this.lastRPeakBeat = this.beatIndex;
@@ -198,7 +250,8 @@ export class EcgSynthesizer {
     let sharedOverlay = 0;
     if (state.cprActive) {
       sharedOverlay +=
-        0.42 * Math.sin(2 * Math.PI * (110 / 60) * t) + 0.14 * Math.sin(2 * Math.PI * (220 / 60) * t);
+        0.44 * Math.sin(2 * Math.PI * (110 / 60) * t) +
+        0.15 * Math.sin(2 * Math.PI * (220 / 60) * t);
     }
     if (this.shockArtifactRemaining > 0) {
       this.shockArtifactRemaining = Math.max(0, this.shockArtifactRemaining - dt);
@@ -207,17 +260,28 @@ export class EcgSynthesizer {
     }
     sharedOverlay += this.computeArtifact(morphology.artifact, t);
 
-    // Project simultaneous multi-lead voltages (II, V1, V5 + selected lead) with STEMI territory & Brugada localization
+    // Project simultaneous multi-lead voltages (II, V1, V5 + selected lead)
     const gainScale = morphology.gainMmMv / 10;
+    const fastCompress = this.getFastCompress();
     const projectSingleLead = (leadKey: keyof Lead12Sample): number => {
       const proj = LEAD_PROJECTION[leadKey] || LEAD_PROJECTION.II;
       let val = leadKey === 'II' ? baseII : baseII * proj.r;
 
-      // V1 has characteristically deep S-wave orientation in normal/precordial views
       if (leadKey === 'V1' && rhythm !== 'vfib_coarse' && rhythm !== 'vfib_fine' && rhythm !== 'asystole') {
-        val = -0.62 * baseII + 0.24 * gauss(this.beatPhase, 0.30, 0.015);
         if (rhythm === 'brugada') {
-          val += 0.42 * gauss(this.beatPhase, 0.37, 0.036) - 0.30 * gauss(this.beatPhase, 0.48, 0.048);
+          // Authentic un-inverted Brugada Type-1 in V1: P wave + rSr' + coved high ST (>=2mm) -> deep symmetric negative T!
+          val = this.computeBrugadaV1(dtMs, fastCompress, this.currentPrMs);
+        } else if (rhythm === 'aflutter') {
+          // Classic positive discrete flutter waves in V1 + rS QRS
+          const fPhase = this.atrialElapsedSec / atrialPeriodSec;
+          const v1Flutter = 0.16 * gauss(fPhase, 0.5, 0.14);
+          const v1Qrs =
+            0.26 * gauss(dtMs, -6 * fastCompress, 7 * fastCompress) -
+            0.95 * gauss(dtMs, 14 * fastCompress, 11 * fastCompress);
+          val = v1Flutter + v1Qrs;
+        } else {
+          // Characteristic precordial rS pattern in V1
+          val = -0.62 * baseII + 0.26 * gauss(dtMs, -10 * fastCompress, 8 * fastCompress);
         }
       }
 
@@ -230,7 +294,10 @@ export class EcgSynthesizer {
         const baseStMm = rhythm === 'stemi' ? Math.max(3.5, morphology.stElevationMm) : morphology.stElevationMm;
         const w = STEMI_TERRITORY_WEIGHTS[territory]?.[leadKey] ?? 0;
         if (Math.abs(baseStMm * w) > 0.05) {
-          val += baseStMm * 0.1 * w * gauss(this.beatPhase, 0.43, 0.075);
+          const stShape =
+            0.9 * gauss(dtMs, 65 * fastCompress, 36 * fastCompress) +
+            0.75 * gauss(dtMs, 125 * fastCompress, 48 * fastCompress);
+          val += baseStMm * 0.1 * w * stShape;
         }
       }
 
@@ -266,25 +333,60 @@ export class EcgSynthesizer {
     };
   }
 
-  private prepareNextBeat(state: PatientState): void {
+  private getFastCompress(): number {
+    // Preserve exact clinical milliseconds down to ~145 bpm; gently compress only for 150–450 bpm!
+    return this.currentBeatDurationSec < 0.42
+      ? Math.max(0.32, this.currentBeatDurationSec / 0.42)
+      : 1.0;
+  }
+
+  private computeNominalBeatDuration(state: PatientState, effectiveHr: number, tcpCapturing: boolean): number {
+    if (effectiveHr <= 0.5) return 1.0;
+    const basePeriod = 60 / effectiveHr;
+    if (tcpCapturing) return basePeriod;
+
+    if (state.rhythm === 'sinus_arrhythmia') {
+      const respHz = Math.max(6, state.rr) / 60;
+      return basePeriod * (1 - 0.21 * Math.sin(2 * Math.PI * respHz * this.timeSec));
+    }
+    if (state.rhythm === 'avb_2_m1') {
+      // 4:3 Wenckebach: P-P stays strictly constant so 3 conducted QRS occur every 4 P-waves -> matches ventricular HR!
+      return basePeriod * (3 / 4);
+    }
+    if (state.rhythm === 'avb_2_m2') {
+      // N:(N-1) Mobitz II: constant P-P interval matching ventricular HR
+      const ratio = Math.max(2, Math.min(5, Math.round(state.morphology.avRatio || 3)));
+      return basePeriod * ((ratio - 1) / ratio);
+    }
+    return basePeriod;
+  }
+
+  private prepareBeat(state: PatientState, tcpCapturing: boolean): void {
     const { rhythm, morphology } = state;
     const idx = this.beatIndex;
+    const effectiveHr = tcpCapturing
+      ? Math.max(state.defib.pacerRate, state.hr)
+      : Math.max(1, Math.min(450, state.hr));
+    const basePeriod = 60 / effectiveHr;
 
-    // Beat-to-beat R-R irregularity for AFib, MAT, Poly VT, Sinus Pause
-    if (rhythm === 'afib') {
-      this.currentRrJitter = 0.62 + ((hashNoise(idx * 3.17) + 1) * 0.5) * 0.85;
-    } else if (rhythm === 'mat') {
-      this.currentRrJitter = 0.75 + ((hashNoise(idx * 5.41) + 1) * 0.5) * 0.55;
-    } else if (rhythm === 'vtach_poly') {
-      this.currentRrJitter = 0.78 + ((hashNoise(idx * 7.13) + 1) * 0.5) * 0.48;
-    } else if (rhythm === 'sinus_pause') {
-      // Every 5th beat exhibits a prolonged 2.4x sinus pause
-      this.currentRrJitter = idx % 5 === 4 ? 2.45 : 1.0;
+    // 1. Beat-to-beat R-R interval in true seconds (QRS width NEVER stretches!)
+    if (!tcpCapturing && rhythm === 'afib') {
+      const r01 = (hashNoise(idx * 3.17 + 1.1) + 1) * 0.5;
+      this.currentBeatDurationSec = Math.max(0.24, basePeriod * (0.54 + r01 * 0.96));
+    } else if (!tcpCapturing && rhythm === 'mat') {
+      const r01 = (hashNoise(idx * 5.41 + 0.7) + 1) * 0.5;
+      this.currentBeatDurationSec = Math.max(0.28, basePeriod * (0.68 + r01 * 0.66));
+    } else if (!tcpCapturing && rhythm === 'vtach_poly') {
+      const r01 = (hashNoise(idx * 7.13 + 0.3) + 1) * 0.5;
+      this.currentBeatDurationSec = Math.max(0.19, basePeriod * (0.76 + r01 * 0.52));
+    } else if (!tcpCapturing && rhythm === 'sinus_pause') {
+      // Normal beats interrupted every 4th beat by a crisp ~2.4s flat isoelectric pause!
+      this.currentBeatDurationSec = idx % 4 === 3 ? Math.max(2.35, basePeriod * 2.35) : basePeriod;
     } else {
-      this.currentRrJitter = 1.0;
+      this.currentBeatDurationSec = this.computeNominalBeatDuration(state, effectiveHr, tcpCapturing);
     }
 
-    // Ectopy (PVC) injection pattern
+    // 2. Ectopy (PVC) injection pattern
     const ectopy = morphology.ectopy;
     if (ectopy === 'bigeminy') {
       this.currentBeatIsPvc = idx % 2 === 1;
@@ -298,28 +400,81 @@ export class EcgSynthesizer {
       this.currentBeatIsPvc = false;
     }
 
-    // Dropped QRS beats for 2nd-degree AV blocks
-    if (rhythm === 'avb_2_m1') {
-      this.currentBeatDropped = idx % 4 === 3;
-    } else if (rhythm === 'avb_2_m2') {
-      const ratio = Math.max(2, Math.min(5, Math.round(morphology.avRatio)));
+    // 3. Dropped beats & exact PR interval per beat (Mobitz I, Mobitz II, MAT, WPW, 1° AVB)
+    if (!tcpCapturing && rhythm === 'avb_2_m1') {
+      const stepInCycle = idx % 4;
+      this.currentBeatDropped = stepInCycle === 3;
+      this.currentPrMs = 155 + stepInCycle * 78; // 155 -> 233 -> 311 ms -> DROP!
+    } else if (!tcpCapturing && rhythm === 'avb_2_m2') {
+      const ratio = Math.max(2, Math.min(5, Math.round(morphology.avRatio || 3)));
       this.currentBeatDropped = idx % ratio === ratio - 1;
+      this.currentPrMs = Math.max(140, Math.min(200, morphology.prIntervalMs)); // Strictly constant PR!
+    } else if (!tcpCapturing && rhythm === 'avb_1') {
+      this.currentBeatDropped = false;
+      this.currentPrMs = Math.max(265, morphology.prIntervalMs);
+    } else if (!tcpCapturing && rhythm === 'wpw') {
+      this.currentBeatDropped = false;
+      this.currentPrMs = 88; // Short PR < 120 ms directly into Delta wave!
+    } else if (!tcpCapturing && rhythm === 'mat') {
+      this.currentBeatDropped = false;
+      const focus = idx % 3;
+      this.currentPrMs = focus === 0 ? 120 : focus === 1 ? 168 : 215; // Varying PR per ectopic atrial focus
     } else {
       this.currentBeatDropped = false;
+      this.currentPrMs = morphology.prIntervalMs;
     }
   }
 
-  private getRPeakPhase(state: PatientState, tcpCapturing: boolean): number {
-    if (tcpCapturing) return 0.25;
-    if (state.rhythm === 'vtach_mono' || state.rhythm === 'vtach_poly' || state.rhythm === 'torsades') {
-      return 0.34;
+  private getQrsAnchorSec(state: PatientState, tcpCapturing: boolean): number {
+    const dur = this.currentBeatDurationSec;
+    if (tcpCapturing) return Math.min(0.20, dur * 0.28);
+
+    // Mobitz I (Wenckebach): P-wave stays FIXED at 0.10s -> QRS shifts progressively RIGHT as PR lengthens!
+    if (state.rhythm === 'avb_2_m1') {
+      const pAnchor = Math.min(0.11, dur * 0.15);
+      return Math.min(dur * 0.72, pAnchor + this.currentPrMs / 1000);
     }
-    return 0.32;
+    // Mobitz II: P-wave fixed at 0.10s, QRS at constant fixed PR
+    if (state.rhythm === 'avb_2_m2') {
+      const pAnchor = Math.min(0.11, dur * 0.15);
+      return Math.min(dur * 0.65, pAnchor + this.currentPrMs / 1000);
+    }
+    // Sinus pause: keep normal beat positioned near start so remainder is a crisp 1.8s+ flat pause!
+    if (state.rhythm === 'sinus_pause') {
+      return 0.25;
+    }
+    // 1st-degree AVB needs space before QRS for 280ms+ PR interval
+    if (state.rhythm === 'avb_1') {
+      return Math.min(0.38, Math.max(0.28, dur * 0.38));
+    }
+    // Default anchor: 0.256s at 75 bpm (exact phase 0.32 -> preserves 12-lead ST test alignment), scales smoothly for high HR
+    return Math.min(0.256, dur * 0.32);
   }
 
-  private computeBaseLeadII(state: PatientState, effectiveHr: number, tcpCapturing: boolean): number {
+  private computeBrugadaV1(dtMs: number, fastCompress: number, prMs: number): number {
+    const fc = fastCompress;
+    let v = 0;
+    // Normal P wave in V1
+    v += 0.10 * gauss(dtMs, -prMs * fc, 22 * fc);
+    // Classic Type-1 Brugada rSr' + High Coved ST Takeoff (+0.38 mV) descending smoothly into deep symmetric negative T
+    v += 0.38 * gauss(dtMs, -12 * fc, 9 * fc); // Initial r
+    v += -0.45 * gauss(dtMs, 4 * fc, 8 * fc); // S notch
+    v += 0.56 * gauss(dtMs, 24 * fc, 14 * fc); // Prominent J-point / r' peak
+    v += 0.34 * gauss(dtMs, 66 * fc, 30 * fc); // Convex coved ST downslope
+    v += -0.32 * gauss(dtMs, 152 * fc, 36 * fc); // Deep symmetric inverted T-wave
+    return v;
+  }
+
+  private computeBaseLeadII(
+    state: PatientState,
+    effectiveHr: number,
+    tcpCapturing: boolean,
+    qrsTimeSec: number,
+    atrialPeriodSec: number
+  ): number {
     const t = this.timeSec;
-    const p = this.beatPhase;
+    const dtMs = (this.beatElapsedSec - qrsTimeSec) * 1000;
+    const fc = this.getFastCompress();
     const { rhythm, morphology } = state;
 
     // 1. Asystole
@@ -329,90 +484,103 @@ export class EcgSynthesizer {
 
     // 2. Ventricular Fibrillation (Coarse & Fine)
     if (rhythm === 'vfib_coarse' || rhythm === 'vfib_fine') {
-      const amp = rhythm === 'vfib_coarse' ? 0.58 : 0.14;
+      const amp = rhythm === 'vfib_coarse' ? 0.78 : 0.15;
       const wave =
-        0.48 * Math.sin(2 * Math.PI * 4.3 * t + 0.7 * Math.sin(1.9 * t)) +
-        0.34 * Math.sin(2 * Math.PI * 6.7 * t + 1.3 * Math.cos(2.6 * t)) +
-        0.22 * Math.sin(2 * Math.PI * 9.4 * t + 0.5 * Math.sin(4.1 * t)) +
-        0.15 * Math.sin(2 * Math.PI * 2.1 * t);
+        0.46 * Math.sin(2 * Math.PI * 4.2 * t + 0.85 * Math.sin(1.7 * t)) +
+        0.34 * Math.sin(2 * Math.PI * 6.5 * t + 1.4 * Math.cos(2.5 * t)) +
+        0.24 * Math.sin(2 * Math.PI * 9.1 * t + 0.6 * Math.sin(3.9 * t)) +
+        0.16 * Math.sin(2 * Math.PI * 2.3 * t + 0.4 * Math.cos(1.1 * t));
       return amp * wave;
     }
 
     if (effectiveHr < 0.5) return 0;
 
-    // Dynamic compression factor so 300–450 BPM SVT/VTach stays razor crisp!
-    const periodSec = 60 / effectiveHr;
-    const widthBoost = Math.max(0.65, Math.min(2.4, morphology.qrsWidthMs / 90));
-    // Normalize relative to phase [0..1]
-    const wScale = Math.min(1.45, Math.max(0.55, 0.78 / Math.max(0.14, periodSec)));
+    const qrsScale = Math.max(0.7, Math.min(2.4, morphology.qrsWidthMs / 90));
 
-    // 3. Transcutaneous Pacing Capture OR Ventricular Paced
+    // 3. Transcutaneous Pacing Capture OR Native VVI / DDD Paced Rhythm
     if (tcpCapturing || rhythm === 'paced_v' || rhythm === 'paced_av') {
       let v = 0;
-      if (rhythm === 'paced_av') {
-        // Atrial spike + P wave
-        if (p > 0.09 && p < 0.106) v += 1.45;
-        v += 0.14 * gauss(p, 0.14, 0.025);
+      if (!tcpCapturing && rhythm === 'paced_av') {
+        // Sharp Atrial pacing spike + biphasic tail + paced P wave
+        if (dtMs >= -184 && dtMs <= -178) v += 1.55;
+        else if (dtMs > -178 && dtMs <= -171) v -= 0.32;
+        v += 0.14 * gauss(dtMs, -138 * fc, 22 * fc);
       }
-      // Ventricular spike
-      if (p > 0.215 && p < 0.232) v += 1.75;
-      // Wide LBBB-like paced QRS + discordant T
-      v += -0.25 * gauss(p, 0.255, 0.02);
-      v += 1.05 * gauss(p, 0.295, 0.036);
-      v += -0.68 * gauss(p, 0.345, 0.034);
-      v += -0.32 * gauss(p, 0.52, 0.068);
+      // Razor-sharp Ventricular pacing spike (-46..-40 ms) + capacitor tail
+      if (dtMs >= -46 * fc && dtMs <= -40 * fc) {
+        v += 1.88;
+      } else if (dtMs > -40 * fc && dtMs <= -33 * fc) {
+        v -= 0.38;
+      }
+      // Wide LBBB-like paced QRS (~155 ms) + discordant inverted T wave
+      v += -0.22 * gauss(dtMs, -24 * fc, 14 * fc);
+      v += 1.08 * gauss(dtMs, 4 * fc, 26 * fc);
+      v += -0.68 * gauss(dtMs, 42 * fc, 24 * fc);
+      v += -0.36 * gauss(dtMs, 175 * fc, 54 * fc);
       return v;
     }
 
-    // 4. Torsades de Pointes (sinusoidal twisting spindle around baseline)
+    // 4. Torsades de Pointes (smooth continuous 3D twisting ribbon spindle around baseline)
     if (rhythm === 'torsades') {
-      const envelope = 0.22 + 0.92 * Math.abs(Math.sin(Math.PI * 0.48 * t));
-      const signFlip = Math.sin(Math.PI * 0.48 * t) >= 0 ? 1 : -1;
-      const base =
-        signFlip *
-        (1.05 * gauss(p, 0.34, 0.095) - 0.65 * gauss(p, 0.62, 0.11));
-      return envelope * base;
+      const twist = Math.PI * 0.45 * t;
+      const cosT = Math.cos(twist);
+      const sinT = Math.sin(twist);
+      const env = 0.26 + 0.88 * Math.abs(cosT);
+      const pNorm = this.beatElapsedSec / Math.max(0.14, this.currentBeatDurationSec);
+      const primary =
+        1.12 * gauss(pNorm, 0.34, 0.095) - 0.68 * gauss(pNorm, 0.64, 0.115);
+      const quad = 0.48 * Math.sin(2 * Math.PI * pNorm);
+      return env * (cosT * primary + 0.32 * sinT * quad);
     }
 
-    // 5. Monomorphic VTach (works seamlessly at ANY HR 20–450 BPM!)
+    // 5. Monomorphic VTach (broad uniform ventricular complexes + discordant ST-T at ANY HR 20–450 BPM)
     if (rhythm === 'vtach_mono') {
-      const qrsSigma = 0.072 * Math.min(1.3, widthBoost * 0.75);
+      const pNorm = this.beatElapsedSec / Math.max(0.13, this.currentBeatDurationSec);
+      const w = Math.min(1.25, Math.max(0.85, qrsScale * 0.65));
       return (
-        -0.25 * gauss(p, 0.20, 0.04) +
-        1.32 * gauss(p, 0.34, qrsSigma) -
-        0.58 * gauss(p, 0.50, 0.07) -
-        0.42 * gauss(p, 0.68, 0.095)
+        -0.26 * gauss(pNorm, 0.16, 0.055) +
+        1.32 * gauss(pNorm, 0.33, 0.082 * w) -
+        0.64 * gauss(pNorm, 0.54, 0.085 * w) -
+        0.46 * gauss(pNorm, 0.74, 0.105)
       );
     }
 
-    // 6. Polymorphic VTach
+    // 6. Polymorphic VTach (irregular beat-to-beat axis, width & amplitude)
     if (rhythm === 'vtach_poly') {
-      const pol = hashNoise(this.beatIndex * 2.3) >= 0 ? 1 : -1;
-      const amp = 0.7 + 0.55 * Math.abs(hashNoise(this.beatIndex * 4.7));
-      return amp * pol * (1.15 * gauss(p, 0.35, 0.085) - 0.55 * gauss(p, 0.60, 0.095));
-    }
-
-    // 7. Idioventricular / Agonal
-    if (rhythm === 'idioventricular' || rhythm === 'agonal') {
-      const agonalFactor = rhythm === 'agonal' ? 1.8 : 1.1;
+      const pol = hashNoise(this.beatIndex * 2.3 + 0.4) >= 0 ? 1 : -1;
+      const amp = 0.72 + 0.58 * Math.abs(hashNoise(this.beatIndex * 4.7));
+      const notch = 0.32 * hashNoise(this.beatIndex * 9.1);
+      const pNorm = this.beatElapsedSec / Math.max(0.16, this.currentBeatDurationSec);
       return (
-        0.92 * gauss(p, 0.32, 0.055 * agonalFactor) -
-        0.45 * gauss(p, 0.44, 0.06 * agonalFactor) -
-        0.28 * gauss(p, 0.62, 0.08 * agonalFactor)
+        amp *
+        pol *
+        (1.16 * gauss(pNorm, 0.33, 0.088) +
+          notch * gauss(pNorm, 0.48, 0.055) -
+          0.58 * gauss(pNorm, 0.63, 0.098))
       );
     }
 
-    // 8. Ectopic PVC Beat Override on Sinus/Atrial rhythms
+    // 7. Idioventricular Escape (32 bpm, 160 ms wide) / Agonal Dying Heart (16 bpm, 290 ms ultra-wide)
+    if (rhythm === 'idioventricular' || rhythm === 'agonal') {
+      const w = rhythm === 'agonal' ? 1.85 : 1.0;
+      return (
+        0.95 * gauss(dtMs, 0, 38 * w) -
+        0.48 * gauss(dtMs, 66 * w, 40 * w) -
+        0.30 * gauss(dtMs, 175 * w, 58 * w)
+      );
+    }
+
+    // 8. Ectopic PVC Beat Override on Sinus/Atrial rhythms (wide bizarre QRS + discordant T)
     if (this.currentBeatIsPvc && !this.currentBeatDropped) {
       return (
-        -0.22 * gauss(p, 0.22, 0.028) +
-        1.38 * gauss(p, 0.32, 0.048) -
-        0.72 * gauss(p, 0.41, 0.045) -
-        0.44 * gauss(p, 0.58, 0.072)
+        -0.24 * gauss(dtMs, -42 * fc, 15 * fc) +
+        1.42 * gauss(dtMs, 0, 28 * fc) -
+        0.74 * gauss(dtMs, 46 * fc, 26 * fc) -
+        0.44 * gauss(dtMs, 165 * fc, 48 * fc)
       );
     }
 
-    // ── STANDARD & MODULATED P-QRS-T SYNTHESIS ──────────────────────────────
+    // ── STANDARD & PATHOLOGY-MODULATED TRUE-MS P-QRS-T SYNTHESIS ─────────────
     let mv = 0;
 
     // Hyperkalemia dynamic effect from potassium slider (2.5..9.0 mEq/L)
@@ -423,123 +591,132 @@ export class EcgSynthesizer {
 
     // Extreme HyperK >= 8.4 -> classic sinusoidal Sine Wave!
     if (effectiveK >= 8.4) {
-      return 0.85 * Math.sin(2 * Math.PI * p) - 0.15 * Math.cos(4 * Math.PI * p);
+      const pNorm = this.beatElapsedSec / Math.max(0.2, this.currentBeatDurationSec);
+      return 0.90 * Math.sin(2 * Math.PI * pNorm) - 0.12 * Math.cos(4 * Math.PI * pNorm);
     }
 
-    // PR offset in phase coordinates
-    let prMs = morphology.prIntervalMs;
-    if (rhythm === 'avb_1') prMs = Math.max(240, prMs);
-    if (rhythm === 'avb_2_m1') {
-      const stepInCycle = this.beatIndex % 4;
-      prMs = 155 + stepInCycle * 65; // Progressive PR lengthening!
-    }
-    if (rhythm === 'wpw') prMs = 85;
-    if (effectiveK >= 6.5) prMs += (effectiveK - 6.5) * 45;
-
-    const prShift = Math.min(0.22, Math.max(0.05, (prMs / 1000) / Math.max(0.15, periodSec)));
-    const qrsCenter = 0.32;
-    const pCenter = Math.max(0.06, qrsCenter - prShift);
+    const prMsEff =
+      this.currentPrMs + (effectiveK >= 6.5 ? (effectiveK - 6.5) * 45 : 0);
 
     // P-WAVE LOGIC
     if (rhythm === 'afib') {
-      // Chaotic fibrillatory f-waves on baseline (no P wave)
+      // Chaotic fibrillatory f-waves (350-600/min = 5.8-10 Hz, NO distinct P waves)
       mv +=
-        0.055 * Math.sin(2 * Math.PI * 6.4 * t) +
-        0.04 * Math.sin(2 * Math.PI * 8.9 * t + 1.2) +
-        0.03 * Math.cos(2 * Math.PI * 11.3 * t);
+        0.062 * Math.sin(2 * Math.PI * 6.3 * t) +
+        0.044 * Math.sin(2 * Math.PI * 8.7 * t + 1.3) +
+        0.032 * Math.cos(2 * Math.PI * 11.1 * t + 0.6);
     } else if (rhythm === 'aflutter') {
-      // Crisp 300 bpm negative sawtooth F-waves
-      const fPhase = this.atrialPhase;
-      const saw = -0.22 * (1 - 2 * fPhase) + 0.06 * Math.sin(2 * Math.PI * fPhase);
-      mv += saw;
+      // Continuous smooth ~300 bpm negative sawtooth F-waves
+      const fPhase = this.atrialElapsedSec / atrialPeriodSec;
+      mv += smoothFlutterSawtooth(fPhase);
     } else if (rhythm === 'avb_3' || rhythm === 'jet') {
-      // Independent marching atrial P-waves (AV dissociation in CHB & post-op PICU JET!)
-      mv += 0.15 * gauss(this.atrialPhase, 0.25, 0.032);
+      // Independent regular marching sinus P-waves (true AV dissociation in CHB & PICU JET!)
+      const atrialDtMs = (this.atrialElapsedSec - atrialPeriodSec * 0.25) * 1000;
+      mv += 0.18 * gauss(atrialDtMs, 0, 22);
     } else if (rhythm === 'svt') {
       // Buried/absent P wave (clean rapid narrow QRS)
       mv += 0;
     } else if (rhythm === 'junctional') {
-      // Subtle inverted retrograde P right before or buried in QRS
-      mv += -0.11 * gauss(p, qrsCenter - 0.055, 0.02);
+      // Inverted retrograde P-wave directly before narrow QRS (short PR ~95 ms)
+      mv += -0.14 * gauss(dtMs, -92 * fc, 19 * fc);
     } else if (rhythm === 'mat') {
-      // 3+ alternating P-wave shapes/amplitudes
-      const shape = this.beatIndex % 3;
-      const pAmp = shape === 0 ? 0.18 : shape === 1 ? 0.09 : -0.07;
-      const pSig = shape === 1 ? 0.038 : 0.024;
-      mv += pAmp * gauss(p, pCenter, pSig);
+      // >=3 distinct ectopic P-wave shapes AND varying PR intervals
+      const focus = this.beatIndex % 3;
+      const pPos = -prMsEff * fc;
+      if (focus === 0) {
+        mv += 0.21 * gauss(dtMs, pPos, 17 * fc); // Tall peaked P
+      } else if (focus === 1) {
+        mv += 0.12 * gauss(dtMs, pPos - 10 * fc, 16 * fc) + 0.09 * gauss(dtMs, pPos + 14 * fc, 16 * fc); // Notched broad P
+      } else {
+        mv += -0.10 * gauss(dtMs, pPos, 20 * fc); // Inverted ectopic P
+      }
+    } else if (rhythm === 'avb_2_m1' || rhythm === 'avb_2_m2') {
+      // P-wave ALWAYS fires at fixed constant P-P anchor (0.10s) — never drifts!
+      const pAnchorSec = Math.min(0.11, this.currentBeatDurationSec * 0.15);
+      const pDtMs = (this.beatElapsedSec - pAnchorSec) * 1000;
+      mv += 0.16 * gauss(pDtMs, 0, 22 * fc);
     } else {
-      // Sinus P wave (flattens as K+ rises > 6.5)
-      const pFlatten = effectiveK > 6.3 ? Math.max(0.08, 1 - (effectiveK - 6.3) * 0.42) : 1.0;
-      mv += 0.15 * pFlatten * gauss(p, pCenter, 0.026 * wScale);
+      // Normal upright rounded Sinus P wave (progressively flattens as K+ > 6.3)
+      const pFlatten = effectiveK > 6.3 ? Math.max(0.06, 1 - (effectiveK - 6.3) * 0.72) : 1.0;
+      mv += 0.16 * pFlatten * gauss(dtMs, -prMsEff * fc, 22 * fc);
     }
 
-    // If beat is dropped (Mobitz I / Mobitz II non-conducted P), stop before QRS!
+    // Non-conducted P wave in Mobitz I / Mobitz II -> stop right after P wave (dropped QRS!)
     if (this.currentBeatDropped) {
       return mv;
     }
 
-    // QRS COMPLEX
-    const kQrsWide = effectiveK > 6.8 ? 1 + (effectiveK - 6.8) * 0.55 : 1;
-    const chbWide = rhythm === 'avb_3' ? 1.75 : 1;
-    const wpwWide = rhythm === 'wpw' ? 1.38 : 1;
-    const svtTight = rhythm === 'svt' ? 0.85 : 1;
-    const qrsSig = 0.014 * widthBoost * kQrsWide * chbWide * wpwWide * svtTight * Math.min(1.25, wScale);
+    // QRS COMPLEX (Exact Clinical Milliseconds!)
+    const kQrsWide = effectiveK > 6.6 ? 1 + (effectiveK - 6.6) * 0.65 : 1;
+    const chbWide = rhythm === 'avb_3' ? 1.85 : 1;
+    const mobitz2Wide = rhythm === 'avb_2_m2' ? 1.32 : 1;
+    const wpwWide = rhythm === 'wpw' ? 1.35 : 1;
+    const svtTight = rhythm === 'svt' || rhythm === 'jet' ? 0.84 : 1;
+    const rSigmaMs = 9.5 * qrsScale * kQrsWide * chbWide * mobitz2Wide * wpwWide * svtTight * fc;
 
-    // WPW Slurred Delta Wave on QRS upstroke
+    const baseStMm =
+      rhythm === 'stemi' ? Math.max(3.8, morphology.stElevationMm) : morphology.stElevationMm;
+    const stMv = baseStMm * 0.1;
+
     if (rhythm === 'wpw') {
-      mv += 0.34 * gauss(p, qrsCenter - qrsSig * 2.2, qrsSig * 1.4);
+      // WPW: NO Q-wave! Slurred asymmetric Delta wave directly from P-end into wide R-wave upstroke
+      mv += 0.42 * gauss(dtMs, -26 * fc, 18 * fc);
+      mv += 1.24 * gauss(dtMs, 2 * fc, rSigmaMs);
+      mv += -0.26 * gauss(dtMs, 26 * fc, rSigmaMs * 0.9);
+    } else {
+      // Normal Q - R - S triad (S-wave lifts upward during J-point STEMI elevation!)
+      mv += -0.14 * gauss(dtMs, -rSigmaMs * 2.0, rSigmaMs * 0.65);
+      mv += 1.26 * gauss(dtMs, 0, rSigmaMs);
+      const sLift = stMv > 0.15 ? Math.max(0.15, 1 - stMv * 1.4) : 1;
+      mv += -0.28 * sLift * gauss(dtMs, rSigmaMs * 2.1, rSigmaMs * 0.8);
     }
 
-    mv += -0.14 * gauss(p, qrsCenter - qrsSig * 1.65, qrsSig * 0.7);
-    mv += 1.24 * gauss(p, qrsCenter, qrsSig);
-    mv += -0.28 * gauss(p, qrsCenter + qrsSig * 1.7, qrsSig * 0.85);
-
-    // ST-SEGMENT ELEVATION / DEPRESSION + STEMI + BRUGADA
-    const baseStMm =
-      rhythm === 'stemi' ? Math.max(3.5, morphology.stElevationMm) : morphology.stElevationMm;
-    const stMv = baseStMm * 0.1; // 1 mm = 0.1 mV
-    const stCenter = qrsCenter + 0.11 * Math.min(1.25, wScale);
-
+    // ST-SEGMENT ELEVATION / DEPRESSION + STEMI J-POINT TOMBSTONE
     if (Math.abs(stMv) > 0.01) {
-      mv += stMv * gauss(p, stCenter, 0.075 * Math.min(1.2, wScale));
+      // Lifts J-point smoothly (+38 ms) across convex ST dome (+105 ms)
+      const stDome =
+        0.92 * gauss(dtMs, 58 * fc, 34 * fc) + 0.82 * gauss(dtMs, 118 * fc, 48 * fc);
+      mv += stMv * stDome;
     }
 
     if (rhythm === 'brugada') {
-      // Coved Type-1 ST elevation downsloping into negative T
-      mv += 0.34 * gauss(p, qrsCenter + 0.055, 0.036);
-      mv += -0.26 * gauss(p, qrsCenter + 0.16, 0.048);
+      // Lead II stays clean with a subtle terminal coved hint (true textbook Type-1 coved ST renders on V1!)
+      mv += 0.24 * gauss(dtMs, 210 * fc, 44 * fc);
       return mv;
     }
 
-    // T-WAVE (Modulated by QT factor, Long QT, Wellens biphasic/inverted T, Potassium, and U-wave)
+    // T-WAVE (True Milliseconds: QT factor, Long QT > 550ms, Wellens biphasic/deep negative T, HyperK+ tented T, HypoK+ U-wave)
+    if (rhythm === 'wellens') {
+      // Classic Wellens Type A/B: isoelectric ST -> subtle positive inflection -> deep symmetric inverted T
+      mv += 0.11 * gauss(dtMs, 138 * fc, 26 * fc);
+      mv += -0.46 * gauss(dtMs, 232 * fc, 42 * fc);
+      return mv;
+    }
+
     const qt =
       rhythm === 'long_qt'
-        ? Math.max(1.55, morphology.qtFactor)
+        ? Math.max(1.68, morphology.qtFactor)
         : Math.max(0.7, Math.min(1.8, morphology.qtFactor));
-    const tCenter = Math.min(0.86, qrsCenter + 0.24 * qt * Math.min(1.15, wScale));
+    const maxTMs = Math.max(110, (this.currentBeatDurationSec - qrsTimeSec) * 1000 - 65);
+    const tCenterMs = Math.min(maxTMs, (rhythm === 'long_qt' ? 425 : 225 * qt) * fc);
 
-    if (rhythm === 'wellens') {
-      // Classic Wellens biphasic -> deeply symmetric negative T-wave
-      mv += 0.14 * gauss(p, qrsCenter + 0.15 * wScale, 0.035 * wScale);
-      mv += -0.44 * gauss(p, qrsCenter + 0.25 * wScale, 0.052 * wScale);
-      return mv;
-    }
+    // Hyperkalemia tall sharp narrow tented T-wave
+    const kPeakAmp = effectiveK > 5.3 ? 1 + (effectiveK - 5.3) * 0.92 : 1;
+    const kPeakWidth = effectiveK > 5.3 ? Math.max(0.45, 1 - (effectiveK - 5.3) * 0.22) : 1;
+    // Hypokalemia (<3.4 mEq/L) flattens T and creates prominent U-wave
+    const hypoT = effectiveK < 3.4 ? Math.max(0.22, 1 - (3.4 - effectiveK) * 0.65) : 1;
+    const longQtWidth = rhythm === 'long_qt' ? 1.45 : 1;
+    const flutterTScale = rhythm === 'aflutter' ? 0.25 : 1; // Let sawtooth F-waves stand out unmistakably
+    const tPolarity = rhythm === 'avb_3' ? -0.85 : rhythm === 'wpw' ? -0.38 : 1;
+    const tAmp = 0.30 * kPeakAmp * hypoT * flutterTScale * tPolarity;
+    const tSigmaMs = 42 * kPeakWidth * longQtWidth * fc;
 
-    // Hyperkalemia tall narrow tented T wave
-    const kPeakAmp = effectiveK > 5.3 ? 1 + (effectiveK - 5.3) * 0.65 : 1;
-    const kPeakWidth = effectiveK > 5.3 ? Math.max(0.42, 1 - (effectiveK - 5.3) * 0.18) : 1;
-    // Hypokalemia (<3.3 mEq/L) flattens T and creates prominent U-wave
-    const hypoT = effectiveK < 3.4 ? Math.max(0.25, 1 - (3.4 - effectiveK) * 0.6) : 1;
-    const longQtBoost = rhythm === 'long_qt' ? 1.35 : 1;
-    const tAmp = 0.30 * kPeakAmp * hypoT * (rhythm === 'avb_3' ? -0.8 : 1);
-    const tSig = 0.055 * kPeakWidth * longQtBoost * Math.min(1.2, wScale);
+    mv += tAmp * gauss(dtMs, tCenterMs, tSigmaMs);
 
-    mv += tAmp * gauss(p, tCenter, tSig);
-
-    // Hypokalemia U-wave
+    // Hypokalemia prominent U-wave following flattened T
     if (effectiveK < 3.4) {
-      const uAmp = Math.min(0.26, (3.4 - effectiveK) * 0.22);
-      mv += uAmp * gauss(p, Math.min(0.92, tCenter + 0.13), 0.042);
+      const uAmp = Math.min(0.28, (3.4 - effectiveK) * 0.24);
+      mv += uAmp * gauss(dtMs, Math.min(maxTMs + 30, tCenterMs + 115 * fc), 34 * fc);
     }
 
     return mv;
@@ -621,34 +798,27 @@ export function generate12LeadSnapshot(
   for (let i = 0; i < count; i++) {
     const t = i * dt;
     const res = synth.step(baseState, dt);
-    const rawII = res.voltageMv;
+    const rawII = res.leads.II;
+    const rawV1 = res.leads.V1;
     const phase = effectiveHr > 5 ? (t / periodSec) % 1 : 0;
     const stPulse = gauss(phase, 0.43, 0.08);
 
     (Object.keys(leads) as (keyof Lead12Sample)[]).forEach((lead) => {
       const proj = LEAD_PROJECTION[lead];
-      let val = rawII * proj.r;
+      let val = lead === 'V1' ? rawV1 : rawII * proj.r;
 
-      // Authentic precordial rS progression in V1 & V2 during QRS while preserving repolarization T-wave polarity
+      // Authentic precordial V2 progression (and un-inverted Brugada V2)
       if (
-        (lead === 'V1' || lead === 'V2') &&
+        lead === 'V2' &&
         state.rhythm !== 'vfib_coarse' &&
         state.rhythm !== 'vfib_fine' &&
         state.rhythm !== 'asystole'
       ) {
-        if (phase < 0.42) {
-          val =
-            lead === 'V1'
-              ? -0.62 * rawII + 0.24 * gauss(phase, 0.30, 0.015)
-              : -0.35 * rawII + 0.48 * gauss(phase, 0.31, 0.016);
-        } else if (lead === 'V1' && state.rhythm !== 'wellens') {
-          val = rawII * proj.t;
+        if (state.rhythm === 'brugada') {
+          val = rawV1 * 0.92;
+        } else if (phase < 0.42) {
+          val = -0.35 * rawII + 0.48 * gauss(phase, 0.31, 0.016);
         }
-      }
-
-      // Brugada Type-1 is classically localized to V1 and V2
-      if (state.rhythm === 'brugada' && (lead === 'V1' || lead === 'V2')) {
-        val += 0.38 * gauss(phase, 0.37, 0.036) - 0.28 * gauss(phase, 0.48, 0.048);
       }
 
       // Wellens deeply inverted symmetric T-waves classically localize to V2–V3

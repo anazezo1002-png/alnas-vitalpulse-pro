@@ -1,4 +1,4 @@
-/** Comprehensive library of 29 cardiac rhythms, clinical presets, and default patient state. */
+/** Comprehensive library of 32 cardiac rhythms, clinical presets, and default patient state. */
 import type { PatientState, RhythmDefinition, RhythmId } from '../types/monitor';
 import { createDefaultVentState } from './ventilator';
 

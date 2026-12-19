@@ -4,7 +4,7 @@
  * while numeric readouts, telemetry bar, trends, and Defib dock adapt cleanly to Morning Day or Night ICU mode.
  */
 import React, { useCallback, useState } from 'react';
-import { Activity, AlertTriangle, Bell, BellOff, CheckCircle2, ChevronDown, ChevronUp, Heart, MessageSquare, TrendingUp, X, Zap } from 'lucide-react';
+import { Activity, AlertTriangle, Bell, BellOff, CheckCircle2, ChevronDown, ChevronUp, Heart, HeartOff, MessageSquare, TrendingUp, X, Zap } from 'lucide-react';
 import type { EcgDisplayMode, PatientState, VitalTrendPoint } from '../types/monitor';
 import { computeMap, RHYTHM_MAP } from '../engine/rhythms';
 import { PATIENT_PROFILES } from '../engine/patientProfiles';
@@ -24,6 +24,8 @@ interface MonitorViewProps {
   onToggleTrends: () => void;
   onBeatPulse?: () => void;
   onToggleMuteAlarms: () => void;
+  qrsBeepMuted?: boolean;
+  onToggleQrsBeep?: () => void;
   onUpdateDefib: (patch: Partial<PatientState['defib']>, logMsg?: string) => void;
   onCharge: () => void;
   onDeliverShock: () => void;
@@ -45,6 +47,8 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
   onToggleTrends,
   onBeatPulse,
   onToggleMuteAlarms,
+  qrsBeepMuted = false,
+  onToggleQrsBeep,
   onUpdateDefib,
   onCharge,
   onDeliverShock,
@@ -98,7 +102,7 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
     <section
       data-skin={state.skin}
       aria-label="Bedside Patient Monitor"
-      className="flex flex-col overflow-hidden rounded-lg border border-[var(--vp-monitor-border)] bg-[var(--vp-monitor-bg)] lg:h-full lg:min-h-0"
+      className="flex flex-col overflow-hidden rounded-lg border border-[var(--vp-monitor-border)] bg-[var(--vp-monitor-bg)] xl:h-full xl:min-h-0"
     >
       {/* TELEMETRY STATUS & IEC ALARM STRIP */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--vp-monitor-border)] bg-[var(--vp-surface-alt)] px-3 py-2">
@@ -200,11 +204,30 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
             {!compact && <span className="hidden sm:inline">Trends</span>}
           </button>
 
+          {onToggleQrsBeep && (
+            <button
+              type="button"
+              onClick={onToggleQrsBeep}
+              aria-label={qrsBeepMuted ? 'Unmute HR pulse beep' : 'Mute HR pulse beep'}
+              aria-pressed={qrsBeepMuted}
+              title={qrsBeepMuted ? 'HR Pulse Beep Muted (click to enable)' : 'Mute HR Pulse Beep independently'}
+              className={`flex min-h-[34px] min-w-[36px] cursor-pointer items-center justify-center gap-1 rounded-md border px-2 text-[12px] font-bold transition ${
+                qrsBeepMuted
+                  ? 'border-[var(--alnas-warm)] bg-[var(--vp-warn-bg)] text-[var(--alnas-warm)]'
+                  : 'border-[var(--vp-border)] bg-[var(--vp-surface)] text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
+              }`}
+            >
+              {qrsBeepMuted ? <HeartOff className="h-4 w-4" /> : <Heart className="h-4 w-4" />}
+              {!compact && <span className="hidden xl:inline">{qrsBeepMuted ? 'HR Off' : 'HR'}</span>}
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onToggleMuteAlarms}
             aria-label={state.alarmsMuted ? 'Unmute clinical alarms' : 'Silence clinical alarms'}
             aria-pressed={state.alarmsMuted}
+            title={state.alarmsMuted ? 'Cardiac Alarms Muted' : 'Silence Cardiac Alarms'}
             className={`flex min-h-[34px] min-w-[36px] cursor-pointer items-center justify-center rounded-md border px-2 text-[13px] font-semibold transition ${
               state.alarmsMuted
                 ? 'border-[var(--alnas-warm)] bg-[var(--vp-warn-bg)] text-[var(--alnas-warm)]'

@@ -118,7 +118,6 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
 
     let cursorX = 0;
     let lastTs = performance.now();
-    let sampleAccum = 0;
     let lastShockCounter = shockSignalRef.current;
     let animId = 0;
 
@@ -167,68 +166,74 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
       const pxPerSec = st.morphology.sweepSpeedMmS === 50 ? 220 : 112;
       const pxStep = dt * pxPerSec;
 
-      sampleAccum += dt;
-      const sampleDt = 1 / SAMPLE_HZ;
-      let latestEcg = 0;
-      let latestII = 0;
-      let latestV1 = 0;
-      let latestV5 = 0;
-      let latestPleth = 0;
-      let latestAbp = 0;
-      let latestEtco2 = 0;
-      let latestResp = 0;
-      let hadSync = false;
-      let hadPacer = false;
-      let sampleSteps = 0;
-
-      while (sampleAccum >= sampleDt && sampleSteps < 20) {
-        sampleAccum -= sampleDt;
-        sampleSteps += 1;
-
-        const ecgRes = ecgSynth.step(st, sampleDt);
-        if (ecgRes.mechanicalBeat) {
-          hemoSynth.notifyMechanicalBeat();
-        }
-        if (ecgRes.rPeak) {
-          if (!silent && st.sensors.ecg) {
-            clinicalAudio.playQrsBeep(st.spo2, st.sensors.spo2);
-          }
-          onBeatPulseRef.current?.();
-        }
-        if (ecgRes.syncMarker) hadSync = true;
-        if (ecgRes.pacerSpike) hadPacer = true;
-
-        const hemo = hemoSynth.step(st, sampleDt);
-        latestEcg = ecgRes.voltageMv;
-        latestII = ecgRes.leads.II;
-        latestV1 = ecgRes.leads.V1;
-        latestV5 = ecgRes.leads.V5;
-        latestPleth = hemo.pleth;
-        latestAbp = hemo.abpMmHg;
-        latestEtco2 = hemo.etco2MmHg;
-        latestResp = hemo.resp;
-      }
-
       const prevCol = Math.floor(cursorX) % cols;
       cursorX = (cursorX + pxStep) % cols;
       const nextCol = Math.floor(cursorX) % cols;
 
-      let c = prevCol;
-      let guard = 0;
-      while (guard < 40) {
-        ecgBuf[c] = latestEcg;
-        ecgIIBuf[c] = latestII;
-        ecgV1Buf[c] = latestV1;
-        ecgV5Buf[c] = latestV5;
-        plethBuf[c] = latestPleth;
-        abpBuf[c] = latestAbp;
-        etco2Buf[c] = latestEtco2;
-        respBuf[c] = latestResp;
-        syncMarkBuf[c] = hadSync && guard === 0 ? 1 : 0;
-        pacerMarkBuf[c] = hadPacer && guard === 0 ? 1 : 0;
-        if (c === nextCol) break;
-        c = (c + 1) % cols;
-        guard += 1;
+      // Count exact pixel columns traversed this frame so EVERY column gets its own
+      // peak-preserving ECG sub-samples (eliminates R-peak height jitter & missed pacer spikes!)
+      const colDelta = (nextCol - prevCol + cols) % cols;
+      const colsToWrite = Math.min(36, Math.max(1, colDelta));
+      const subSamplesPerCol = Math.max(2, Math.ceil((dt / colsToWrite) * SAMPLE_HZ));
+      const subDt = dt / (colsToWrite * subSamplesPerCol);
+
+      const pickPeak = (acc: number, next: number, first: boolean) =>
+        first ? next : Math.abs(next) > Math.abs(acc) ? next : acc;
+
+      for (let stepIdx = 0; stepIdx < colsToWrite; stepIdx++) {
+        const writeCol = (prevCol + stepIdx) % cols;
+        let peakEcg = 0;
+        let peakII = 0;
+        let peakV1 = 0;
+        let peakV5 = 0;
+        let latestPleth = 0;
+        let latestAbp = 0;
+        let latestEtco2 = 0;
+        let latestResp = 0;
+        let hadSync = false;
+        let hadPacer = false;
+
+        for (let k = 0; k < subSamplesPerCol; k++) {
+          const ecgRes = ecgSynth.step(st, subDt);
+          if (ecgRes.mechanicalBeat) {
+            hemoSynth.notifyMechanicalBeat();
+          }
+          if (ecgRes.rPeak) {
+            if (!silent && st.sensors.ecg) {
+              clinicalAudio.playQrsBeep(st.spo2, st.sensors.spo2 && !st.pulseless, st.cprActive);
+            }
+            onBeatPulseRef.current?.();
+          }
+          if (ecgRes.syncMarker) hadSync = true;
+          if (ecgRes.pacerSpike) {
+            hadPacer = true;
+            if (!silent && st.defib.pacerActive) {
+              clinicalAudio.playPacerTick();
+            }
+          }
+
+          const hemo = hemoSynth.step(st, subDt);
+          const isFirst = k === 0;
+          peakEcg = pickPeak(peakEcg, ecgRes.voltageMv, isFirst);
+          peakII = pickPeak(peakII, ecgRes.leads.II, isFirst);
+          peakV1 = pickPeak(peakV1, ecgRes.leads.V1, isFirst);
+          peakV5 = pickPeak(peakV5, ecgRes.leads.V5, isFirst);
+          latestPleth = hemo.pleth;
+          latestAbp = hemo.abpMmHg;
+          latestEtco2 = hemo.etco2MmHg;
+          latestResp = hemo.resp;
+        }
+
+        ecgBuf[writeCol] = peakEcg;
+        ecgIIBuf[writeCol] = peakII;
+        ecgV1Buf[writeCol] = peakV1;
+        ecgV5Buf[writeCol] = peakV5;
+        plethBuf[writeCol] = latestPleth;
+        abpBuf[writeCol] = latestAbp;
+        etco2Buf[writeCol] = latestEtco2;
+        respBuf[writeCol] = latestResp;
+        syncMarkBuf[writeCol] = hadSync ? 1 : 0;
+        pacerMarkBuf[writeCol] = hadPacer ? 1 : 0;
       }
 
       const gapWidth = previewMode ? 12 : 18;

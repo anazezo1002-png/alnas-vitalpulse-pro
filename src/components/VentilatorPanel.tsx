@@ -17,6 +17,7 @@ interface VentilatorPanelProps {
   weightKg?: number;
   etco2?: number;
   isDarkTheme?: boolean;
+  audioActive?: boolean;
   onChangeVent: (patch: Partial<PatientState['vent']>) => void;
   onExpandFullDrager?: () => void;
   onClose: () => void;
@@ -29,6 +30,7 @@ export const VentilatorPanel: React.FC<VentilatorPanelProps> = ({
   weightKg = 70,
   etco2 = 38,
   isDarkTheme = false,
+  audioActive = false,
   onChangeVent,
   onExpandFullDrager,
   onClose,
@@ -78,6 +80,7 @@ export const VentilatorPanel: React.FC<VentilatorPanelProps> = ({
                 activeManeuver="none"
                 skin={vent.skin || 'v800_white_blue'}
                 isDarkTheme={isDarkTheme}
+                audioActive={audioActive}
                 showCo2={false}
                 compact
               />
