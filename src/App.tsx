@@ -29,29 +29,22 @@ import { AlNasLogoLockup } from './components/AlNasEmblem';
 import { AppRail } from './components/AppRail';
 import { MonitorView } from './components/MonitorView';
 import { ControllerView } from './components/ControllerView';
+import { TwelveLeadModal } from './components/TwelveLeadModal';
+import { VentilatorPanel } from './components/VentilatorPanel';
+import { LabsAndAudioPanel } from './components/LabsAndAudioPanel';
+import { CodeLogModal } from './components/CodeLogModal';
+import { QuizModePanel } from './components/QuizModePanel';
+import { AudioMixerModal } from './components/AudioMixerModal';
+import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
+import { SyncPairModal } from './components/SyncPairModal';
 
-// Lazy-load secondary workspaces & modals for lean mobile QR first paint, with idle prefetch
-const loadTwelveLead = () => import('./components/TwelveLeadModal');
-const loadVentPanel = () => import('./components/VentilatorPanel');
-const loadLabsPanel = () => import('./components/LabsAndAudioPanel');
-const loadCodeLog = () => import('./components/CodeLogModal');
-const loadQuizPanel = () => import('./components/QuizModePanel');
-const loadSyncPair = () => import('./components/SyncPairModal');
-const loadAudioMixer = () => import('./components/AudioMixerModal');
-const loadShortcuts = () => import('./components/KeyboardShortcutsModal');
-const loadDragerView = () => import('./components/drager/DragerVentView');
-const loadDualIcuView = () => import('./components/drager/DualCardiopulmView');
-
-const TwelveLeadModal = lazy(() => loadTwelveLead().then((m) => ({ default: m.TwelveLeadModal })));
-const VentilatorPanel = lazy(() => loadVentPanel().then((m) => ({ default: m.VentilatorPanel })));
-const LabsAndAudioPanel = lazy(() => loadLabsPanel().then((m) => ({ default: m.LabsAndAudioPanel })));
-const CodeLogModal = lazy(() => loadCodeLog().then((m) => ({ default: m.CodeLogModal })));
-const QuizModePanel = lazy(() => loadQuizPanel().then((m) => ({ default: m.QuizModePanel })));
-const SyncPairModal = lazy(() => loadSyncPair().then((m) => ({ default: m.SyncPairModal })));
-const AudioMixerModal = lazy(() => loadAudioMixer().then((m) => ({ default: m.AudioMixerModal })));
-const KeyboardShortcutsModal = lazy(() => loadShortcuts().then((m) => ({ default: m.KeyboardShortcutsModal })));
-const DragerVentView = lazy(() => loadDragerView().then((m) => ({ default: m.DragerVentView })));
-const DualCardiopulmView = lazy(() => loadDualIcuView().then((m) => ({ default: m.DualCardiopulmView })));
+// Lazy-load standalone Dräger/Dual ICU workspaces in isolated Suspense boundaries
+const DragerVentView = lazy(() =>
+  import('./components/drager/DragerVentView').then((m) => ({ default: m.DragerVentView }))
+);
+const DualCardiopulmView = lazy(() =>
+  import('./components/drager/DualCardiopulmView').then((m) => ({ default: m.DualCardiopulmView }))
+);
 
 const WorkspaceFallback: React.FC = () => (
   <div className="flex h-full min-h-[320px] items-center justify-center rounded-lg border border-[var(--vp-border)] bg-[var(--vp-surface)] text-sm font-semibold text-[var(--vp-muted)]">
@@ -100,38 +93,10 @@ export const App: React.FC = () => {
   const [showSyncPair, setShowSyncPair] = useState(false);
   const [showAudioMixer, setShowAudioMixer] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
-  const [modalsPrefetched, setModalsPrefetched] = useState(false);
 
   const preQuizViewModeRef = useRef<ViewMode | null>(null);
 
   const session = useClinicalSession(roomCode, viewMode, showVent, writeKey);
-
-  // Idle-prefetch modal & secondary workspace chunks after initial paint so dialog opening stays instantaneous
-  useEffect(() => {
-    const prefetch = () => {
-      void Promise.allSettled([
-        loadTwelveLead(),
-        loadVentPanel(),
-        loadLabsPanel(),
-        loadCodeLog(),
-        loadQuizPanel(),
-        loadSyncPair(),
-        loadAudioMixer(),
-        loadShortcuts(),
-      ]).finally(() => setModalsPrefetched(true));
-    };
-    const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number })
-      .requestIdleCallback;
-    if (ric) {
-      const id = ric(prefetch, { timeout: 600 });
-      return () => {
-        const cic = (window as unknown as { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback;
-        cic?.(id);
-      };
-    }
-    const tid = window.setTimeout(prefetch, 180);
-    return () => window.clearTimeout(tid);
-  }, []);
 
   // Keep URL query params synchronized (preserving optional ?key= room token)
   useEffect(() => {
@@ -763,102 +728,86 @@ export const App: React.FC = () => {
         </div>
       </div>
 
-      {/* LAZY-LOADED NATIVE <dialog> CLINICAL MODALS (Idle-prefetched after first paint for 0ms open) */}
-      <Suspense fallback={null}>
-        {(modalsPrefetched || show12Lead) && (
-          <TwelveLeadModal
-            open={show12Lead}
-            state={session.state}
-            onClose={() => handleCloseOverlayModal('12lead')}
-            onChangeTerritory={(territory: StemiTerritory) =>
-              session.applyPatch(
-                {
-                  morphology: {
-                    stemiTerritory: territory,
-                    stElevationMm: territory === 'none' ? 0 : Math.max(4.0, session.state.morphology.stElevationMm),
-                  },
-                },
-                0,
-                `12-Lead STEMI Territory → ${territory}`
-              )
-            }
-          />
-        )}
+      {/* INSTANT 0ms NATIVE <dialog> CLINICAL MODALS */}
+      <TwelveLeadModal
+        open={show12Lead}
+        state={session.state}
+        onClose={() => handleCloseOverlayModal('12lead')}
+        onChangeTerritory={(territory: StemiTerritory) =>
+          session.applyPatch(
+            {
+              morphology: {
+                stemiTerritory: territory,
+                stElevationMm: territory === 'none' ? 0 : Math.max(4.0, session.state.morphology.stElevationMm),
+              },
+            },
+            0,
+            `12-Lead STEMI Territory → ${territory}`
+          )
+        }
+      />
 
-        {(modalsPrefetched || showVent) && (
-          <VentilatorPanel
-            open={showVent}
-            vent={session.state.vent}
-            profile={session.state.profile}
-            weightKg={session.state.weightKg}
-            etco2={session.state.etco2}
-            isDarkTheme={scheme === 'dark'}
-            audioActive={session.audioOn}
-            onChangeVent={(vp) => session.updateVent(vp)}
-            onExpandFullDrager={() => setViewMode('ventilator')}
-            onClose={() => handleCloseOverlayModal('ventilator')}
-          />
-        )}
+      <VentilatorPanel
+        open={showVent}
+        vent={session.state.vent}
+        profile={session.state.profile}
+        weightKg={session.state.weightKg}
+        etco2={session.state.etco2}
+        isDarkTheme={scheme === 'dark'}
+        audioActive={session.audioOn}
+        onChangeVent={(vp) => session.updateVent(vp)}
+        onExpandFullDrager={() => setViewMode('ventilator')}
+        onClose={() => handleCloseOverlayModal('ventilator')}
+      />
 
-        {(modalsPrefetched || showLabs) && (
-          <LabsAndAudioPanel
-            open={showLabs}
-            state={session.state}
-            onPatch={session.applyPatch}
-            onClose={() => handleCloseOverlayModal('labs')}
-          />
-        )}
+      <LabsAndAudioPanel
+        open={showLabs}
+        state={session.state}
+        onPatch={session.applyPatch}
+        onClose={() => handleCloseOverlayModal('labs')}
+      />
 
-        {(modalsPrefetched || showCodeLog) && (
-          <CodeLogModal
-            open={showCodeLog}
-            entries={session.codeLog}
-            onClear={session.clearCodeLog}
-            onClose={() => setShowCodeLog(false)}
-          />
-        )}
+      <CodeLogModal
+        open={showCodeLog}
+        entries={session.codeLog}
+        onClear={session.clearCodeLog}
+        onClose={() => setShowCodeLog(false)}
+      />
 
-        {(modalsPrefetched || showSyncPair) && (
-          <SyncPairModal
-            open={showSyncPair}
-            roomCode={roomCode}
-            onChangeRoomCode={handleChangeRoomCode}
-            roster={session.sync.roster}
-            syncStatus={session.sync.status}
-            syncTransport={session.sync.transport}
-            networkInfo={session.sync.networkInfo}
-            buildPairUrl={session.sync.buildPairUrl}
-            onClose={() => setShowSyncPair(false)}
-          />
-        )}
+      <AudioMixerModal
+        open={showAudioMixer}
+        audioOn={session.audioOn}
+        mixer={session.audioMixer}
+        onToggleMasterAudio={session.toggleAudio}
+        onUpdateMixer={session.updateAudioMixer}
+        onClose={() => setShowAudioMixer(false)}
+      />
 
-        {(modalsPrefetched || showAudioMixer) && (
-          <AudioMixerModal
-            open={showAudioMixer}
-            audioOn={session.audioOn}
-            mixer={session.audioMixer}
-            onToggleMasterAudio={session.toggleAudio}
-            onUpdateMixer={session.updateAudioMixer}
-            onClose={() => setShowAudioMixer(false)}
-          />
-        )}
+      <KeyboardShortcutsModal open={showShortcuts} onClose={() => setShowShortcuts(false)} />
 
-        {(modalsPrefetched || showShortcuts) && (
-          <KeyboardShortcutsModal open={showShortcuts} onClose={() => setShowShortcuts(false)} />
-        )}
+      <SyncPairModal
+        open={showSyncPair}
+        roomCode={roomCode}
+        onChangeRoomCode={handleChangeRoomCode}
+        roster={session.sync.roster}
+        syncStatus={session.sync.status}
+        syncTransport={session.sync.transport}
+        networkInfo={session.sync.networkInfo}
+        buildPairUrl={session.sync.buildPairUrl}
+        onClose={() => setShowSyncPair(false)}
+      />
 
-        {showQuiz && (
-          <QuizModePanel
-            currentRhythm={session.state.rhythm}
-            onStartBlindRhythm={(r) => {
-              session.selectRhythm(r, false, 0);
-              session.applyPatch({ hideRhythmBanner: true });
-            }}
-            onOpen12Lead={() => setShow12Lead(true)}
-            onExitQuiz={handleExitQuiz}
-          />
-        )}
-      </Suspense>
+      {showQuiz && (
+        <QuizModePanel
+          currentRhythm={session.state.rhythm}
+          onStartBlindRhythm={(r) => {
+            session.selectRhythm(r, false, 0);
+            session.applyPatch({ hideRhythmBanner: true });
+          }}
+          onOpen12Lead={() => setShow12Lead(true)}
+          onExitQuiz={handleExitQuiz}
+        />
+      )}
     </div>
   );
 };

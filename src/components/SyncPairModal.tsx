@@ -2,7 +2,6 @@
  * Dual-Device Wi-Fi / Mobile Hotspot QR Pairing & Classroom Sync Modal (Day & Night Adaptive).
  */
 import React, { useEffect, useState } from 'react';
-import QRCode from 'qrcode';
 import { Check, Columns2, Copy, Info, Monitor, QrCode, RefreshCw, Smartphone, Users, Wifi, Wind } from 'lucide-react';
 import type { RoomRoster, ViewMode } from '../types/monitor';
 import { generateRoomCode, type NetworkInfo, type SyncStatus, type SyncTransport } from '../sync/useRoomSync';
@@ -53,13 +52,24 @@ export const SyncPairModal: React.FC<SyncPairModalProps> = ({
 
   useEffect(() => {
     if (!open) return;
-    QRCode.toDataURL(pairUrl, {
-      width: 220,
-      margin: 2,
-      color: { dark: '#080b11', light: '#ffffff' },
-    })
-      .then(setQrDataUrl)
-      .catch(() => setQrDataUrl(''));
+    let cancelled = false;
+    import('qrcode')
+      .then((mod) =>
+        mod.default.toDataURL(pairUrl, {
+          width: 220,
+          margin: 2,
+          color: { dark: '#080b11', light: '#ffffff' },
+        })
+      )
+      .then((url) => {
+        if (!cancelled) setQrDataUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setQrDataUrl('');
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [open, pairUrl]);
 
   const copyLink = async () => {
