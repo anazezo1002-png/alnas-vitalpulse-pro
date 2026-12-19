@@ -1,5 +1,5 @@
-/* Al Nas VitalPulse Pro — Hardened App-Shell Service Worker (Cache v7, network-first HTML + safe hashed assets). */
-const CACHE_NAME = 'alnas-vp-cache-v7';
+/* Al Nas VitalPulse Pro — Hardened App-Shell Service Worker (Cache v8, network-first HTML + safe hashed assets). */
+const CACHE_NAME = 'alnas-vp-cache-v8';
 
 self.addEventListener('install', () => {
   self.skipWaiting();

@@ -85,7 +85,6 @@ class ClinicalAudioEngine {
 
   private metronomeTimer: number | null = null;
   private cprWanted = false;
-  private cprBeatCount = 0;
 
   private defibReadyTimer: number | null = null;
   private activeAuscultationStop: (() => void) | null = null;
@@ -589,7 +588,6 @@ class ClinicalAudioEngine {
   private startCprMetronomeInternal(): void {
     this.stopCprMetronome(false);
     if (!this.cprWanted || !this.enabled || !this.mixer.cprMetronome) return;
-    this.cprBeatCount = 0;
     const intervalMs = Math.round(60000 / 110);
 
     const tick = () => {
@@ -599,25 +597,19 @@ class ClinicalAudioEngine {
       if (!ctx || ctx.state !== 'running') return;
 
       const now = ctx.currentTime;
-      const accent = this.cprBeatCount % 4 === 0;
-      this.cprBeatCount += 1;
-
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'triangle';
-      const fStart = accent ? 1120 : 880;
-      osc.frequency.setValueAtTime(fStart, now);
-      osc.frequency.exponentialRampToValueAtTime(fStart * 0.55, now + 0.032);
+      osc.frequency.setValueAtTime(1250, now);
 
-      const peak = Math.max(MIN_EXP_GAIN, (accent ? 0.24 : 0.17) * this.mixer.masterVolume);
-      gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.linearRampToValueAtTime(peak, now + 0.003);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.038);
+      const peak = Math.max(MIN_EXP_GAIN, 0.2 * this.mixer.masterVolume);
+      gain.gain.setValueAtTime(peak, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
 
       osc.connect(gain);
       gain.connect(ctx.destination);
       osc.start(now);
-      osc.stop(now + 0.045);
+      osc.stop(now + 0.05);
     };
 
     tick();
