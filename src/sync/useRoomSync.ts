@@ -33,7 +33,7 @@ const CLOUD_WSS_BROKERS = [
 ] as const;
 
 const ALLOWED_OVERLAYS = new Set(['none', '12lead', 'ventilator', 'labs']);
-const ALLOWED_ROLES = new Set<ViewMode>(['studio', 'monitor', 'controller']);
+const ALLOWED_ROLES = new Set<ViewMode>(['studio', 'monitor', 'ventilator', 'dual_icu', 'controller']);
 const ROOM_TOPIC_PREFIX = 'alnas-vp-v1/room';
 
 function isPrivateNetworkHost(): boolean {
@@ -85,6 +85,8 @@ function makeRoster(
   let monitors = selfRole === 'monitor' ? 1 : 0;
   let controllers = selfRole === 'controller' ? 1 : 0;
   let studios = selfRole === 'studio' ? 1 : 0;
+  let ventilators = selfRole === 'ventilator' ? 1 : 0;
+  let dualIcus = selfRole === 'dual_icu' ? 1 : 0;
   const now = Date.now();
   for (const [id, info] of peers.entries()) {
     if (now - info.lastSeen > 26_000) {
@@ -93,14 +95,18 @@ function makeRoster(
     }
     if (info.role === 'monitor') monitors += 1;
     else if (info.role === 'controller') controllers += 1;
+    else if (info.role === 'ventilator') ventilators += 1;
+    else if (info.role === 'dual_icu') dualIcus += 1;
     else studios += 1;
   }
   return {
     roomCode,
-    total: monitors + controllers + studios,
+    total: monitors + controllers + studios + ventilators + dualIcus,
     monitors,
     controllers,
     studios,
+    ventilators,
+    dualIcus,
   };
 }
 
@@ -120,6 +126,8 @@ export function useRoomSync({
     monitors: role === 'monitor' ? 1 : 0,
     controllers: role === 'controller' ? 1 : 0,
     studios: role === 'studio' ? 1 : 0,
+    ventilators: role === 'ventilator' ? 1 : 0,
+    dualIcus: role === 'dual_icu' ? 1 : 0,
   });
   const [networkInfo, setNetworkInfo] = useState<NetworkInfo | null>(null);
   // Skip slow /api/network-info probe completely on public cloud hosts (0 ms startup delay!)
@@ -288,7 +296,11 @@ export function useRoomSync({
                   JSON.stringify({ type: 'presence', senderId: clientId, role, needState: false, ts: Date.now() })
                 );
               }
-              if (msg.needState && (role === 'controller' || role === 'studio') && getCurrentStateRef.current) {
+              if (
+                msg.needState &&
+                (role === 'controller' || role === 'studio' || role === 'ventilator' || role === 'dual_icu') &&
+                getCurrentStateRef.current
+              ) {
                 client.publish(
                   stateTopic,
                   JSON.stringify({

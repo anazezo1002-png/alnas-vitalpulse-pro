@@ -3,6 +3,7 @@
  * Drives age-accurate normal alarm limits, default vitals, ventilator Vt, and weight-based PALS dosing.
  */
 import type { PatientProfileId, PatientState } from '../types/monitor';
+import { createDefaultVentState } from './ventilator';
 
 export interface PatientProfileSpec {
   id: PatientProfileId;
@@ -110,9 +111,10 @@ export function buildProfilePatch(
       charging: false,
     },
     vent: {
-      ...current.vent,
-      vtMl: spec.defaultVentVtMl,
-      rrSet: spec.defaultVentRr,
+      ...createDefaultVentState(profileId),
+      enabled: current.vent.enabled,
+      skin: current.vent.skin,
+      couplingEnabled: current.vent.couplingEnabled,
     },
   };
 }

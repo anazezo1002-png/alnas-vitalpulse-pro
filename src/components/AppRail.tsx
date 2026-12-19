@@ -4,7 +4,9 @@
  */
 import React from 'react';
 import {
+  Activity,
   ClipboardList,
+  Columns2,
   FileSpreadsheet,
   FlaskConical,
   GraduationCap,
@@ -65,6 +67,8 @@ export const AppRail: React.FC<AppRailProps> = ({
   const navModes: { id: ViewMode; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'studio', label: 'Studio Split', icon: LayoutPanelLeft },
     { id: 'monitor', label: 'Bedside Monitor', icon: Monitor },
+    { id: 'ventilator', label: 'Dräger Ventilator', icon: Activity },
+    { id: 'dual_icu', label: 'Dual ICU Station', icon: Columns2 },
     { id: 'controller', label: 'Instructor Remote', icon: Smartphone },
   ];
 
@@ -189,9 +193,9 @@ export const AppRail: React.FC<AppRailProps> = ({
       >
         {[
           { id: 'monitor', label: 'Monitor', icon: Monitor, active: viewMode === 'monitor', onClick: () => onChangeViewMode('monitor') },
+          { id: 'ventilator', label: 'Dräger', icon: Wind, active: viewMode === 'ventilator', onClick: () => onChangeViewMode('ventilator') },
+          { id: 'dual_icu', label: 'Dual', icon: Columns2, active: viewMode === 'dual_icu', onClick: () => onChangeViewMode('dual_icu') },
           { id: 'controller', label: 'Remote', icon: Smartphone, active: viewMode === 'controller', onClick: () => onChangeViewMode('controller') },
-          { id: 'studio', label: 'Studio', icon: LayoutPanelLeft, active: viewMode === 'studio', onClick: () => onChangeViewMode('studio') },
-          { id: '12lead', label: '12-Lead', icon: FileSpreadsheet, active: false, onClick: onOpen12Lead },
           { id: 'pair', label: 'QR Sync', icon: QrCode, active: false, onClick: onOpenSyncPair },
         ].map(({ id, label, icon: Icon, active, onClick }) => (
           <button

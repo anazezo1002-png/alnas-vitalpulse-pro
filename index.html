@@ -74,7 +74,7 @@
               var u = el.getAttribute('src') || el.getAttribute('href');
               if (u) urls.push(new URL(u, location.href).href);
             });
-            caches.open('alnas-vp-cache-v3').then(function (c) { c.addAll(urls).catch(function () {}); });
+            caches.open('alnas-vp-cache-v4').then(function (c) { c.addAll(urls).catch(function () {}); });
           }).catch(function () {});
         });
       }

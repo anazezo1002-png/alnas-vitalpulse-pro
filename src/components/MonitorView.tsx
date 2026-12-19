@@ -4,7 +4,7 @@
  * while numeric readouts, telemetry bar, trends, and Defib dock adapt cleanly to Morning Day or Night ICU mode.
  */
 import React, { useCallback, useState } from 'react';
-import { Activity, AlertTriangle, Bell, BellOff, CheckCircle2, Heart, MessageSquare, TrendingUp, X } from 'lucide-react';
+import { Activity, AlertTriangle, Bell, BellOff, CheckCircle2, ChevronDown, ChevronUp, Heart, MessageSquare, TrendingUp, X, Zap } from 'lucide-react';
 import type { EcgDisplayMode, PatientState, VitalTrendPoint } from '../types/monitor';
 import { computeMap, RHYTHM_MAP } from '../engine/rhythms';
 import { PATIENT_PROFILES } from '../engine/patientProfiles';
@@ -57,6 +57,7 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
 }) => {
   const [heartPulse, setHeartPulse] = useState(false);
   const [nibpCycling, setNibpCycling] = useState(false);
+  const [showCompactDefib, setShowCompactDefib] = useState(false);
 
   const handleBeatPulse = useCallback(() => {
     setHeartPulse(true);
@@ -100,22 +101,26 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
       className="flex flex-col overflow-hidden rounded-lg border border-[var(--vp-monitor-border)] bg-[var(--vp-monitor-bg)] lg:h-full lg:min-h-0"
     >
       {/* TELEMETRY STATUS & IEC ALARM STRIP */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--vp-monitor-border)] bg-[var(--vp-surface-alt)] px-3.5 py-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className="truncate text-[13px] font-bold text-[var(--vp-text)]">{state.patientLabel}</span>
-          <span className="h-4 w-px bg-[var(--vp-border)]" aria-hidden="true" />
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--vp-monitor-border)] bg-[var(--vp-surface-alt)] px-3 py-2">
+        <div className="flex min-w-0 items-center gap-1.5">
+          {!compact && (
+            <>
+              <span className="truncate text-[13px] font-bold text-[var(--vp-text)]">{state.patientLabel}</span>
+              <span className="h-4 w-px shrink-0 bg-[var(--vp-border)]" aria-hidden="true" />
+            </>
+          )}
           {!state.hideRhythmBanner ? (
             <span className="truncate text-[13px] font-bold text-[var(--vp-ecg)]">
-              {rhythmInfo.name}
+              {compact ? rhythmInfo.shortName : rhythmInfo.name}
             </span>
           ) : (
-            <span className="rounded bg-[var(--vp-warn-bg)] px-2 py-0.5 text-[13px] font-bold text-[var(--alnas-warm)]">
-              BLIND OSCE MODE (RHYTHM HIDDEN)
+            <span className="rounded bg-[var(--vp-warn-bg)] px-2 py-0.5 text-[12px] font-bold text-[var(--alnas-warm)]">
+              {compact ? 'BLIND OSCE' : 'BLIND OSCE MODE (RHYTHM HIDDEN)'}
             </span>
           )}
           {transitionCountdownSec > 0 && (
             <span className="vp-num rounded bg-[var(--vp-active-bg)] px-2 py-0.5 text-[12px] font-bold text-[var(--alnas-cyan-strong)]">
-              Trending {transitionCountdownSec}s
+              {compact ? `${transitionCountdownSec}s` : `Trending ${transitionCountdownSec}s`}
             </span>
           )}
         </div>
@@ -124,15 +129,15 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
         <div className="flex min-w-0 flex-1 items-center justify-center px-1" aria-live="assertive" aria-atomic="true">
           {topAlarm ? (
             <div
-              className={`vp-num flex max-w-full items-center gap-1.5 whitespace-nowrap rounded px-3 py-1 text-[13px] font-extrabold tracking-wide ${
+              className={`vp-num flex max-w-full items-center gap-1.5 whitespace-nowrap rounded px-2.5 py-1 text-[12.5px] font-extrabold tracking-wide ${
                 topAlarm.severity === 'high' ? 'alarm-banner-high' : 'alarm-banner-med'
               }`}
             >
               <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>{topAlarm.code}</span>
-              <span className="hidden truncate sm:inline">· {topAlarm.message}</span>
+              <span className="truncate">{topAlarm.code}</span>
+              {!compact && <span className="hidden truncate sm:inline">· {topAlarm.message}</span>}
               {alarms.length > 1 && (
-                <span className="rounded bg-black/30 px-1.5 text-[12px]">+{alarms.length - 1}</span>
+                <span className="shrink-0 rounded bg-black/30 px-1.5 text-[12px]">+{alarms.length - 1}</span>
               )}
             </div>
           ) : (
@@ -184,14 +189,15 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
             type="button"
             onClick={onToggleTrends}
             aria-pressed={showTrends}
-            className={`flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-md border px-2.5 text-[13px] font-semibold transition ${
+            aria-label="Toggle vital trends"
+            className={`flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-md border px-2 text-[13px] font-semibold transition ${
               showTrends
                 ? 'border-[var(--alnas-cyan)] bg-[var(--vp-active-bg)] text-[var(--alnas-cyan-strong)]'
                 : 'border-[var(--vp-border)] bg-[var(--vp-surface)] text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
             }`}
           >
             <TrendingUp className="h-4 w-4" />
-            <span className="hidden sm:inline">Trends</span>
+            {!compact && <span className="hidden sm:inline">Trends</span>}
           </button>
 
           <button
@@ -365,14 +371,50 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
         </div>
       </div>
 
-      {/* INTEGRATED DEFIBRILLATOR, PACER & CPR DOCK */}
-      <DefibPanel
-        state={state}
-        onUpdateDefib={onUpdateDefib}
-        onCharge={onCharge}
-        onDeliverShock={onDeliverShock}
-        onToggleCpr={onToggleCpr}
-      />
+      {/* INTEGRATED DEFIBRILLATOR, PACER & CPR DOCK (Collapsible in Compact Dual ICU view for tall waveforms) */}
+      {compact ? (
+        <div className="shrink-0 border-t border-[var(--vp-monitor-border)] bg-[var(--vp-surface-alt)]">
+          <button
+            type="button"
+            onClick={() => setShowCompactDefib((v) => !v)}
+            aria-expanded={showCompactDefib}
+            className="flex w-full cursor-pointer items-center justify-between px-3 py-1.5 text-[12.5px] font-bold text-[var(--vp-text)] transition hover:bg-[var(--vp-surface)]"
+          >
+            <span className="flex items-center gap-1.5">
+              <Zap className="h-3.5 w-3.5 text-[var(--alnas-heart)]" />
+              <span>Defibrillator · Pacer · CPR Dock</span>
+              {state.cprActive && (
+                <span className="rounded bg-[var(--vp-warn-bg)] px-1.5 py-0.5 text-[11px] font-extrabold text-[var(--alnas-warm)]">
+                  CPR ON
+                </span>
+              )}
+              {state.defib.pacerActive && (
+                <span className="rounded bg-[var(--vp-active-bg)] px-1.5 py-0.5 text-[11px] font-extrabold text-[var(--alnas-cyan-strong)]">
+                  PACER {state.defib.pacerRate}
+                </span>
+              )}
+            </span>
+            {showCompactDefib ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
+          </button>
+          {showCompactDefib && (
+            <DefibPanel
+              state={state}
+              onUpdateDefib={onUpdateDefib}
+              onCharge={onCharge}
+              onDeliverShock={onDeliverShock}
+              onToggleCpr={onToggleCpr}
+            />
+          )}
+        </div>
+      ) : (
+        <DefibPanel
+          state={state}
+          onUpdateDefib={onUpdateDefib}
+          onCharge={onCharge}
+          onDeliverShock={onDeliverShock}
+          onToggleCpr={onToggleCpr}
+        />
+      )}
     </section>
   );
 };

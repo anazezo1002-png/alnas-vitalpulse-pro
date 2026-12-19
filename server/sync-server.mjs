@@ -20,7 +20,7 @@ const PORT = Number(process.env.PORT || (SERVE_DIST ? 3000 : 3001));
 const MAX_WS_PAYLOAD_BYTES = 64 * 1024;
 const MAX_MESSAGES_PER_SEC = 45;
 const MAX_ROOMS = 200;
-const ALLOWED_ROLES = new Set(['studio', 'monitor', 'controller']);
+const ALLOWED_ROLES = new Set(['studio', 'monitor', 'ventilator', 'dual_icu', 'controller']);
 const ALLOWED_OVERLAYS = new Set(['none', '12lead', 'ventilator', 'labs']);
 
 const MIME_TYPES = {
@@ -117,18 +117,24 @@ function getRoomRoster(room) {
   let monitors = 0;
   let controllers = 0;
   let studios = 0;
+  let ventilators = 0;
+  let dualIcus = 0;
   for (const client of room.clients) {
     if (client.readyState !== 1) continue;
     if (client.vpRole === 'monitor') monitors += 1;
     else if (client.vpRole === 'controller') controllers += 1;
+    else if (client.vpRole === 'ventilator') ventilators += 1;
+    else if (client.vpRole === 'dual_icu') dualIcus += 1;
     else studios += 1;
   }
   return {
     roomCode: room.code,
-    total: monitors + controllers + studios,
+    total: monitors + controllers + studios + ventilators + dualIcus,
     monitors,
     controllers,
     studios,
+    ventilators,
+    dualIcus,
   };
 }
 

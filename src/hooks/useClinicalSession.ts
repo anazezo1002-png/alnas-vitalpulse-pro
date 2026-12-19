@@ -9,6 +9,8 @@ import type {
   PatientProfileId,
   PatientState,
   RhythmId,
+  VentilatorState,
+  VentManeuver,
   ViewMode,
   VitalTrendPoint,
 } from '../types/monitor';
@@ -17,7 +19,10 @@ import { CLINICAL_SCENARIOS, computeDrugEffect, DRUGS, getDynamicDrugDose } from
 import { evaluateAlarms, interpolatePatientState } from '../engine/transitionEngine';
 import { evaluateDefibShock } from '../engine/defibEngine';
 import { buildProfilePatch, PATIENT_PROFILES } from '../engine/patientProfiles';
+import { computeVentTelemetry, createDefaultVentState, normalizeVentState } from '../engine/ventilator';
+import { computeCardiopulmPatch, COUPLED_ICU_CASES } from '../engine/cardiopulmCoupling';
 import { clinicalAudio } from '../engine/audioEngine';
+import { arbitrateAlarmAudio, dragerAudio, type VentAlarmSeverity } from '../engine/dragerAudioEngine';
 import { useRoomSync } from '../sync/useRoomSync';
 
 const MAX_TREND_POINTS = 180; // 3 full minutes of 1 Hz clinical telemetry history
@@ -28,6 +33,9 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode) {
   const [lastToast, setLastToast] = useState<string | null>(null);
   const [transitionCountdownSec, setTransitionCountdownSec] = useState(0);
   const [codeLog, setCodeLog] = useState<CodeLogEntry[]>([]);
+  const [activeManeuver, setActiveManeuver] = useState<VentManeuver>('none');
+  const [maneuverRemainingSec, setManeuverRemainingSec] = useState(0);
+  const [ventAudioPausedSec, setVentAudioPausedSec] = useState(0);
   const [trends, setTrends] = useState<VitalTrendPoint[]>(() => {
     const def = createDefaultPatientState();
     return [{ t: 0, hr: def.hr, spo2: def.spo2, map: computeMap(def.sbp, def.dbp), etco2: def.etco2 }];
@@ -39,6 +47,8 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode) {
   const sessionStartRef = useRef(Date.now());
   const transitionTimerRef = useRef<number | null>(null);
   const chargeTimerRef = useRef<number | null>(null);
+  const maneuverTimerRef = useRef<number | null>(null);
+  const ventAudioPauseTimerRef = useRef<number | null>(null);
   const pendingDrugTimersRef = useRef<number[]>([]);
 
   const clearPendingTimers = useCallback(() => {
@@ -105,7 +115,15 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode) {
 
   const handleRemoteState = useCallback(
     (remoteState: PatientState, transitionSec: number, reason: string) => {
-      commitState(remoteState, transitionSec);
+      const incomingRev = typeof remoteState.syncRev === 'number' ? remoteState.syncRev : null;
+      const currentRev = typeof stateRef.current.syncRev === 'number' ? stateRef.current.syncRev : 0;
+      if (incomingRev !== null && incomingRev < currentRev) return;
+
+      const hydrated: PatientState = {
+        ...remoteState,
+        vent: normalizeVentState(remoteState.vent, remoteState.profile || 'adult'),
+      };
+      commitState(hydrated, transitionSec);
       if (reason) {
         setLastToast(`Remote sync: ${reason}`);
         appendLog('sync', reason, `Room ${roomCode}`);
@@ -113,6 +131,53 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode) {
     },
     [appendLog, commitState, roomCode]
   );
+
+  const startLocalManeuver = useCallback((kind: VentManeuver, durationSec: number) => {
+    if (maneuverTimerRef.current !== null) {
+      window.clearInterval(maneuverTimerRef.current);
+      maneuverTimerRef.current = null;
+    }
+    if (kind === 'none' || durationSec <= 0) {
+      setActiveManeuver('none');
+      setManeuverRemainingSec(0);
+      return;
+    }
+    const endAt = performance.now() + durationSec * 1000;
+    setActiveManeuver(kind);
+    setManeuverRemainingSec(durationSec);
+    maneuverTimerRef.current = window.setInterval(() => {
+      const rem = Math.max(0, Math.ceil((endAt - performance.now()) / 1000));
+      setManeuverRemainingSec(rem);
+      if (rem <= 0) {
+        if (maneuverTimerRef.current !== null) {
+          window.clearInterval(maneuverTimerRef.current);
+          maneuverTimerRef.current = null;
+        }
+        setActiveManeuver('none');
+      }
+    }, 250);
+  }, []);
+
+  const startLocalVentAudioPause = useCallback((durationSec: number) => {
+    if (ventAudioPauseTimerRef.current !== null) {
+      window.clearInterval(ventAudioPauseTimerRef.current);
+      ventAudioPauseTimerRef.current = null;
+    }
+    if (durationSec <= 0) {
+      setVentAudioPausedSec(0);
+      return;
+    }
+    const endAt = performance.now() + durationSec * 1000;
+    setVentAudioPausedSec(durationSec);
+    ventAudioPauseTimerRef.current = window.setInterval(() => {
+      const rem = Math.max(0, Math.ceil((endAt - performance.now()) / 1000));
+      setVentAudioPausedSec(rem);
+      if (rem <= 0 && ventAudioPauseTimerRef.current !== null) {
+        window.clearInterval(ventAudioPauseTimerRef.current);
+        ventAudioPauseTimerRef.current = null;
+      }
+    }, 500);
+  }, []);
 
   const handleRemoteAction = useCallback(
     (action: string, payload: unknown) => {
@@ -124,9 +189,19 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode) {
         clinicalAudio.playDefibCharge();
       } else if (action === 'nibp') {
         clinicalAudio.playNibpCycle();
+      } else if (action === 'vent_maneuver' && typeof payload === 'string') {
+        const [kindRaw, durRaw] = payload.split(':');
+        const valid: VentManeuver[] = ['none', 'insp_hold', 'exp_hold', 'manual_insp', 'o2_suction'];
+        const kind = valid.includes(kindRaw as VentManeuver) ? (kindRaw as VentManeuver) : 'none';
+        const dur = Math.max(0, Math.min(180, Number(durRaw) || 3));
+        startLocalManeuver(kind, dur);
+        appendLog('vent', `Remote Maneuver: ${kind.replace('_', ' ').toUpperCase()}`, `${dur}s`);
+      } else if (action === 'vent_audio_pause') {
+        const dur = Math.max(0, Math.min(180, Number(payload) || 120));
+        startLocalVentAudioPause(dur);
       }
     },
-    [appendLog]
+    [appendLog, startLocalManeuver, startLocalVentAudioPause]
   );
 
   const sync = useRoomSync({
@@ -154,29 +229,50 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode) {
     return () => window.clearInterval(id);
   }, []);
 
-  // IEC Alarm audio loop synchronization
+  // Unified IEC 60601-1-8 Alarm Audio Arbiter (Cardiac Monitor + Dräger Ventilator)
   const alarms = evaluateAlarms(state);
   const topSeverity: 'none' | 'medium' | 'high' =
     alarms[0]?.severity === 'high' ? 'high' : alarms[0]?.severity === 'medium' ? 'medium' : 'none';
 
-  useEffect(() => {
-    if (viewMode === 'controller') {
-      clinicalAudio.stopAlarmLoop();
-      return;
-    }
-    clinicalAudio.syncAlarmLoop(topSeverity, state.alarmsMuted);
-  }, [audioOn, state.alarmsMuted, topSeverity, viewMode]);
+  const ventTelemetry = computeVentTelemetry(state.vent, state.profile, state.weightKg);
+  const ventTopSeverity: VentAlarmSeverity = ventTelemetry.alarms[0]?.severity ?? 'none';
 
   useEffect(() => {
-    if (viewMode !== 'controller') {
+    const decision = arbitrateAlarmAudio({
+      viewMode,
+      cardiacSeverity: topSeverity,
+      ventSeverity: ventTopSeverity,
+      cardiacMuted: state.alarmsMuted,
+      ventAudioPaused: ventAudioPausedSec > 0,
+      ventEnabled: state.vent.enabled || viewMode === 'ventilator' || viewMode === 'dual_icu',
+    });
+    clinicalAudio.syncAlarmLoop(decision.playCardiac, false);
+    dragerAudio.syncVentAlarmLoop(decision.playVent, false);
+  }, [
+    audioOn,
+    state.alarmsMuted,
+    state.vent.enabled,
+    topSeverity,
+    ventTopSeverity,
+    ventAudioPausedSec,
+    viewMode,
+  ]);
+
+  useEffect(() => {
+    if (viewMode !== 'controller' && viewMode !== 'ventilator') {
       clinicalAudio.setCprMetronome(state.cprActive && audioOn);
+    } else {
+      clinicalAudio.stopCprMetronome();
     }
   }, [state.cprActive, audioOn, viewMode]);
 
   useEffect(() => {
     return () => {
       if (transitionTimerRef.current !== null) window.clearInterval(transitionTimerRef.current);
+      if (maneuverTimerRef.current !== null) window.clearInterval(maneuverTimerRef.current);
+      if (ventAudioPauseTimerRef.current !== null) window.clearInterval(ventAudioPauseTimerRef.current);
       clearPendingTimers();
+      dragerAudio.stopAll();
       clinicalAudio.setEnabled(false);
     };
   }, [clearPendingTimers]);
@@ -189,14 +285,28 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode) {
       logCategory: CodeLogEntry['category'] | false = 'vitals'
     ) => {
       const current = stateRef.current;
+      const mergedVent = patch.vent
+        ? normalizeVentState(
+            {
+              ...current.vent,
+              ...patch.vent,
+              alarmLimits: patch.vent.alarmLimits
+                ? { ...current.vent.alarmLimits, ...patch.vent.alarmLimits }
+                : current.vent.alarmLimits,
+            },
+            patch.profile || current.profile || 'adult'
+          )
+        : current.vent;
+
       const merged: PatientState = {
         ...current,
         ...patch,
         sensors: patch.sensors ? { ...current.sensors, ...patch.sensors } : current.sensors,
         morphology: patch.morphology ? { ...current.morphology, ...patch.morphology } : current.morphology,
         defib: patch.defib ? { ...current.defib, ...patch.defib } : current.defib,
-        vent: patch.vent ? { ...current.vent, ...patch.vent } : current.vent,
+        vent: mergedVent,
         labs: patch.labs ? { ...current.labs, ...patch.labs } : current.labs,
+        syncRev: (current.syncRev || 0) + 1,
       };
       commitState(merged, transitionSec);
       sync.broadcastState(merged, transitionSec, reason);
@@ -301,6 +411,7 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode) {
       const targetProfile = sc.patch.profile || 'adult';
       const profSpec = PATIENT_PROFILES[targetProfile];
       const base = createDefaultPatientState();
+      const defaultVent = createDefaultVentState(targetProfile);
       const cleanPatch: Partial<PatientState> = {
         ...sc.patch,
         profile: targetProfile,
@@ -311,6 +422,10 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode) {
         defib: sc.patch.defib
           ? { ...base.defib, ...sc.patch.defib }
           : { ...stateRef.current.defib, energyJoules: profSpec.defaultDefibJ, charged: false, charging: false },
+        vent: sc.patch.vent
+          ? normalizeVentState({ ...defaultVent, ...sc.patch.vent }, targetProfile)
+          : defaultVent,
+        labs: sc.patch.labs ? { ...base.labs, ...sc.patch.labs } : base.labs,
       };
       applyPatch(cleanPatch, transitionSec, `Scenario: ${sc.name}`, false);
       appendLog('scenario', sc.name, sc.brief);
@@ -353,9 +468,139 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode) {
     setAudioOn((prev) => {
       const next = !prev;
       clinicalAudio.setEnabled(next);
+      if (!next) dragerAudio.stopAll();
       return next;
     });
   }, []);
+
+  /** Originator-only Dräger ventilator update with optional live Cardiopulmonary Coupling. */
+  const updateVent = useCallback(
+    (patch: Partial<VentilatorState>, reason = '', allowCoupling = true) => {
+      const cur = stateRef.current;
+      const mergedVent = normalizeVentState(
+        {
+          ...cur.vent,
+          ...patch,
+          enabled: patch.enabled ?? true,
+          alarmLimits: patch.alarmLimits
+            ? { ...cur.vent.alarmLimits, ...patch.alarmLimits }
+            : cur.vent.alarmLimits,
+        },
+        cur.profile || 'adult'
+      );
+
+      const affectsPhysiology =
+        allowCoupling &&
+        mergedVent.couplingEnabled &&
+        (patch.pathology !== undefined ||
+          patch.peep !== undefined ||
+          patch.fio2 !== undefined ||
+          patch.vtMl !== undefined ||
+          patch.rrSet !== undefined ||
+          patch.pinsp !== undefined ||
+          patch.mode !== undefined ||
+          patch.asynchrony !== undefined ||
+          patch.complianceOverride !== undefined ||
+          patch.resistanceOverride !== undefined);
+
+      const coupledCardiac = affectsPhysiology ? computeCardiopulmPatch(cur, mergedVent) : {};
+      applyPatch(
+        { ...coupledCardiac, vent: mergedVent },
+        0,
+        reason || `Ventilator → ${mergedVent.mode}`,
+        'vent'
+      );
+    },
+    [applyPatch]
+  );
+
+  const triggerVentManeuver = useCallback(
+    (kind: VentManeuver, durationSec?: number) => {
+      const dur =
+        durationSec ??
+        (kind === 'o2_suction' ? 120 : kind === 'manual_insp' ? 2 : kind === 'none' ? 0 : 4);
+      startLocalManeuver(kind, dur);
+      sync.broadcastAction('vent_maneuver', `${kind}:${dur}`);
+      if (kind !== 'none') {
+        dragerAudio.playConfirmChime();
+        if (kind === 'o2_suction') {
+          const boostFio2 = stateRef.current.profile === 'infant' ? Math.min(100, stateRef.current.vent.fio2 + 20) : 100;
+          updateVent({ fio2: boostFio2 }, `O₂ Suction Boost (${boostFio2}% · 2:00)`, true);
+        } else {
+          appendLog('vent', `Maneuver: ${kind.replace('_', ' ').toUpperCase()}`, `${dur}s`);
+          setLastToast(`Dräger ${kind.replace('_', ' ').toUpperCase()} (${dur}s)`);
+        }
+      }
+    },
+    [appendLog, startLocalManeuver, sync, updateVent]
+  );
+
+  const pauseVentAudio = useCallback(() => {
+    const nextDur = ventAudioPausedSec > 0 ? 0 : 120;
+    startLocalVentAudioPause(nextDur);
+    sync.broadcastAction('vent_audio_pause', String(nextDur));
+    appendLog('vent', nextDur > 0 ? 'Dräger Audio Paused (2:00)' : 'Dräger Audio Resumed');
+  }, [appendLog, startLocalVentAudioPause, sync, ventAudioPausedSec]);
+
+  const applyCoupledCase = useCallback(
+    (caseId: string) => {
+      const item = COUPLED_ICU_CASES.find((c) => c.id === caseId);
+      if (!item) return;
+      clearPendingTimers();
+      const base = createDefaultPatientState();
+      const profPatch = buildProfilePatch(item.profile, base);
+      const nextVent = normalizeVentState(
+        {
+          ...createDefaultVentState(item.profile),
+          ...(item.initialPatch.vent || {}),
+          skin: stateRef.current.vent.skin,
+          enabled: true,
+          couplingEnabled: true,
+          activeCoupledCaseId: item.id,
+        },
+        item.profile
+      );
+      applyPatch(
+        {
+          ...profPatch,
+          ...item.initialPatch,
+          skin: stateRef.current.skin,
+          vent: nextVent,
+        },
+        2,
+        `Coupled ICU Case: ${item.name}`,
+        'scenario'
+      );
+    },
+    [applyPatch, clearPendingTimers]
+  );
+
+  const applyCoupledRescue = useCallback(
+    (caseId: string) => {
+      const item = COUPLED_ICU_CASES.find((c) => c.id === caseId);
+      if (!item) return;
+      const nextVent = normalizeVentState(
+        {
+          ...stateRef.current.vent,
+          ...(item.interventionPatch.vent || {}),
+          skin: stateRef.current.vent.skin,
+          activeCoupledCaseId: null,
+        },
+        stateRef.current.profile || item.profile
+      );
+      dragerAudio.playConfirmChime();
+      applyPatch(
+        {
+          ...item.interventionPatch,
+          vent: nextVent,
+        },
+        2,
+        item.interventionToast,
+        'vent'
+      );
+    },
+    [applyPatch]
+  );
 
   return {
     state,
@@ -370,8 +615,17 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode) {
     appendLog,
     trends,
     alarms,
+    ventTelemetry,
+    activeManeuver,
+    maneuverRemainingSec,
+    ventAudioPausedSec,
     sync,
     applyPatch,
+    updateVent,
+    triggerVentManeuver,
+    pauseVentAudio,
+    applyCoupledCase,
+    applyCoupledRescue,
     selectProfile,
     selectRhythm,
     giveDrug,

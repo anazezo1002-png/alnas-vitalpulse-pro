@@ -6,6 +6,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Baby,
   ClipboardList,
+  FileSpreadsheet,
   FlaskConical,
   GraduationCap,
   Moon,
@@ -31,13 +32,19 @@ import { LabsAndAudioPanel } from './components/LabsAndAudioPanel';
 import { CodeLogModal } from './components/CodeLogModal';
 import { QuizModePanel } from './components/QuizModePanel';
 import { SyncPairModal } from './components/SyncPairModal';
+import { DragerVentView } from './components/drager/DragerVentView';
+import { DualCardiopulmView } from './components/drager/DualCardiopulmView';
 
 function getInitialParams(): { mode: ViewMode; room: string } {
   if (typeof window === 'undefined') return { mode: 'studio', room: 'ALNAS' };
   const params = new URLSearchParams(window.location.search);
   const rawMode = params.get('mode');
   const mode: ViewMode =
-    rawMode === 'monitor' || rawMode === 'controller' || rawMode === 'studio'
+    rawMode === 'monitor' ||
+    rawMode === 'controller' ||
+    rawMode === 'studio' ||
+    rawMode === 'ventilator' ||
+    rawMode === 'dual_icu'
       ? rawMode
       : 'studio';
   const room = (params.get('room') || generateRoomCode())
@@ -77,7 +84,7 @@ export const App: React.FC = () => {
     if (viewMode === 'controller') return;
     const ov = session.state.remoteOverlay || 'none';
     setShow12Lead(ov === '12lead');
-    setShowVent(ov === 'ventilator');
+    setShowVent(ov === 'ventilator' && viewMode !== 'ventilator');
     setShowLabs(ov === 'labs');
   }, [session.state.remoteOverlay, viewMode]);
 
@@ -304,30 +311,39 @@ export const App: React.FC = () => {
             <div className="flex shrink-0 items-center border-l border-[var(--vp-border)] pl-1 md:hidden">
               <button
                 type="button"
+                onClick={() => setShow12Lead(true)}
+                aria-label="12-Lead ECG"
+                title="12-Lead ECG"
+                className="flex min-h-[38px] min-w-[34px] cursor-pointer items-center justify-center rounded text-[var(--vp-text)] transition hover:text-[var(--alnas-cyan-strong)]"
+              >
+                <FileSpreadsheet className="h-[17px] w-[17px]" />
+              </button>
+              <button
+                type="button"
                 onClick={() => setShowVent(true)}
                 aria-label="ICU Ventilator"
                 title="ICU Ventilator"
-                className="flex min-h-[38px] min-w-[36px] cursor-pointer items-center justify-center rounded text-[var(--vp-text)] transition hover:text-[var(--alnas-cyan-strong)]"
+                className="flex min-h-[38px] min-w-[34px] cursor-pointer items-center justify-center rounded text-[var(--vp-text)] transition hover:text-[var(--alnas-cyan-strong)]"
               >
-                <Wind className="h-[18px] w-[18px]" />
+                <Wind className="h-[17px] w-[17px]" />
               </button>
               <button
                 type="button"
                 onClick={() => setShowLabs(true)}
                 aria-label="ABG & Stethoscope"
                 title="ABG & Stethoscope"
-                className="flex min-h-[38px] min-w-[36px] cursor-pointer items-center justify-center rounded text-[var(--vp-text)] transition hover:text-[var(--alnas-cyan-strong)]"
+                className="flex min-h-[38px] min-w-[34px] cursor-pointer items-center justify-center rounded text-[var(--vp-text)] transition hover:text-[var(--alnas-cyan-strong)]"
               >
-                <FlaskConical className="h-[18px] w-[18px]" />
+                <FlaskConical className="h-[17px] w-[17px]" />
               </button>
               <button
                 type="button"
                 onClick={() => setShowCodeLog(true)}
                 aria-label="CodeTrack Log"
                 title="CodeTrack Log"
-                className="flex min-h-[38px] min-w-[36px] cursor-pointer items-center justify-center rounded text-[var(--vp-text)] transition hover:text-[var(--alnas-cyan-strong)]"
+                className="flex min-h-[38px] min-w-[34px] cursor-pointer items-center justify-center rounded text-[var(--vp-text)] transition hover:text-[var(--alnas-cyan-strong)]"
               >
-                <ClipboardList className="h-[18px] w-[18px]" />
+                <ClipboardList className="h-[17px] w-[17px]" />
               </button>
               <button
                 type="button"
@@ -337,9 +353,9 @@ export const App: React.FC = () => {
                 }}
                 aria-label="Blind OSCE Quiz"
                 title="Blind OSCE Quiz"
-                className="flex min-h-[38px] min-w-[36px] cursor-pointer items-center justify-center rounded text-[var(--vp-text)] transition hover:text-[var(--alnas-cyan-strong)]"
+                className="flex min-h-[38px] min-w-[34px] cursor-pointer items-center justify-center rounded text-[var(--vp-text)] transition hover:text-[var(--alnas-cyan-strong)]"
               >
-                <GraduationCap className="h-[18px] w-[18px]" />
+                <GraduationCap className="h-[17px] w-[17px]" />
               </button>
             </div>
           </div>
@@ -389,6 +405,13 @@ export const App: React.FC = () => {
                     onGiveDrug={session.giveDrug}
                     onApplyScenario={session.applyScenario}
                     onResetDefault={session.resetDefault}
+                    onUpdateVent={session.updateVent}
+                    onTriggerManeuver={session.triggerVentManeuver}
+                    onPauseVentAudio={session.pauseVentAudio}
+                    onApplyCoupledCase={session.applyCoupledCase}
+                    onApplyCoupledRescue={session.applyCoupledRescue}
+                    activeManeuver={session.activeManeuver}
+                    isDarkTheme={scheme === 'dark'}
                     syncStatus={session.sync.status}
                     connectedDevices={session.sync.roster.total}
                     lastToast={session.lastToast}
@@ -429,6 +452,67 @@ export const App: React.FC = () => {
               </div>
             )}
 
+            {viewMode === 'ventilator' && (
+              <div className="h-full min-h-[500px]">
+                <DragerVentView
+                  state={session.state}
+                  tel={session.ventTelemetry}
+                  activeManeuver={session.activeManeuver}
+                  maneuverRemainingSec={session.maneuverRemainingSec}
+                  ventAudioPausedSec={session.ventAudioPausedSec}
+                  isDarkTheme={scheme === 'dark'}
+                  audioActive={session.audioOn}
+                  onUpdateVent={session.updateVent}
+                  onTriggerManeuver={session.triggerVentManeuver}
+                  onPauseAudio={session.pauseVentAudio}
+                />
+              </div>
+            )}
+
+            {viewMode === 'dual_icu' && (
+              <div className="h-full min-h-[520px]">
+                <DualCardiopulmView
+                  state={session.state}
+                  stateRef={session.stateRef}
+                  shockSignalRef={session.shockSignalRef}
+                  alarms={session.alarms}
+                  trends={session.trends}
+                  showTrends={showTrends}
+                  ventTelemetry={session.ventTelemetry}
+                  activeManeuver={session.activeManeuver}
+                  maneuverRemainingSec={session.maneuverRemainingSec}
+                  ventAudioPausedSec={session.ventAudioPausedSec}
+                  isDarkTheme={scheme === 'dark'}
+                  audioActive={session.audioOn}
+                  transitionCountdownSec={session.transitionCountdownSec}
+                  onToggleTrends={handleToggleTrends}
+                  onBeatPulse={handleBeatPulse}
+                  onToggleMuteAlarms={() => session.applyPatch({ alarmsMuted: !session.state.alarmsMuted })}
+                  onUpdateDefib={(p, msg) =>
+                    session.applyPatch({ defib: { ...session.state.defib, ...p } }, 0, msg)
+                  }
+                  onCharge={session.chargeDefib}
+                  onDeliverShock={session.deliverShock}
+                  onToggleCpr={handleToggleCpr}
+                  onNibpMeasure={handleNibpMeasure}
+                  onChangeDisplayMode={(displayMode) =>
+                    session.applyPatch(
+                      { morphology: { ...session.state.morphology, displayMode } },
+                      0,
+                      `ECG Leads → ${displayMode}`
+                    )
+                  }
+                  onDismissCue={() => session.applyPatch({ remoteCue: '' }, 0)}
+                  onUpdateVent={session.updateVent}
+                  onTriggerManeuver={session.triggerVentManeuver}
+                  onPauseVentAudio={session.pauseVentAudio}
+                  onApplyCoupledCase={session.applyCoupledCase}
+                  onApplyCoupledRescue={session.applyCoupledRescue}
+                  onResetAll={session.resetDefault}
+                />
+              </div>
+            )}
+
             {viewMode === 'controller' && (
               <div className="mx-auto h-full min-h-0 max-w-2xl">
                 <ControllerView
@@ -441,6 +525,13 @@ export const App: React.FC = () => {
                   onGiveDrug={session.giveDrug}
                   onApplyScenario={session.applyScenario}
                   onResetDefault={session.resetDefault}
+                  onUpdateVent={session.updateVent}
+                  onTriggerManeuver={session.triggerVentManeuver}
+                  onPauseVentAudio={session.pauseVentAudio}
+                  onApplyCoupledCase={session.applyCoupledCase}
+                  onApplyCoupledRescue={session.applyCoupledRescue}
+                  activeManeuver={session.activeManeuver}
+                  isDarkTheme={scheme === 'dark'}
                   syncStatus={session.sync.status}
                   connectedDevices={session.sync.roster.total}
                   lastToast={session.lastToast}
@@ -474,7 +565,12 @@ export const App: React.FC = () => {
       <VentilatorPanel
         open={showVent}
         vent={session.state.vent}
-        onChangeVent={(vp) => session.applyPatch({ vent: { ...session.state.vent, ...vp } })}
+        profile={session.state.profile}
+        weightKg={session.state.weightKg}
+        etco2={session.state.etco2}
+        isDarkTheme={scheme === 'dark'}
+        onChangeVent={(vp) => session.updateVent(vp)}
+        onExpandFullDrager={() => setViewMode('ventilator')}
         onClose={() => handleCloseOverlayModal('ventilator')}
       />
 

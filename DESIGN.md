@@ -38,3 +38,13 @@
 - `color-scheme: light dark` + CSS `light-dark()` + `@media (forced-colors: active)` + `@media (prefers-contrast: more)` + `@media (prefers-reduced-motion: reduce)`.
 - Never color-only status: IEC alarm banners and connection indicators pair explicit iconography + labels with color.
 - Touch targets >= 40–44px on mobile navigation and clinical controls, zero horizontal overflow at `390px`, `768px`, and `1440px`.
+
+## 4. Authentic Dräger Mechanical Ventilator Workstation & Dual ICU Coupling
+- **Default Skin (`v800_white_blue` — Dräger Evita V800 / Babylog VN800):**
+  - **Header & 360° Alarm Light Bar:** Cyan-blue hardware header `#0074A8` (WCAG AA 5.2:1 contrast with white) topped by a 5px surround alarm bar (`#D91E2A` High · `#EAB308` Medium · `#0891B2` Low).
+  - **Scalars Canvas:** Crisp `#F4F7FA` outer frame + `#FFFFFF` rounded waveform cards (`Paw`, `Flow`, `Volume`, optional `CO₂`) with **solid Royal-Blue filled mandatory traces (`#2B508E`)**, **Ochre spontaneous patient-triggered traces (`#B4690E`)**, green dashed `PEEP` line, red dashed `Pmax` ceiling, and Al Nas Purple `VG` target line.
+  - **Parameter Column & Therapy Bar:** Ice-blue `#E3EFF8` numerical column with `▲/▼` alarm limits (`Ppeak`, `Pplat`, `PEEP`, `VTe`, `MVe`, `RR`), far-right vertical soft-keys, and signature Dräger Teal-Green (`#0E7C6B`) bottom dials turning bright Dräger Orange (`#C75D00`) when selected for the Touch–Turn–Confirm Rotary Wheel.
+- **Classic Blue Skin (`classic_blue` — Dräger Savina 300 / Evita Classic):** Deep steel-blue `#0F2944` bezel, `#0B2036` waveform cards, high-contrast `#58A6FF` waveforms, and yellow-selected confirmation tiles.
+- **Pediatric / Infant Auto-Switch (`Babylog VN800 · PICU`):** Selecting `Infant PICU (4m · 6 kg)` automatically switches labeling, `VT` scaling (`36 mL`, `0–60 mL` axis), `PC-AC+VG` (Volume Guarantee with `Pmax − 5` ceiling) and `PC-HFO` (5–15 Hz high-frequency oscillation).
+- **Dual Cardiopulmonary ICU Station (`dual_icu`):** Side-by-side Cardiac Telemetry Monitor (`compact`, collapsible Defib dock) + Dräger Ventilator (`compact`, all dials visible in 1 row) connected by a real-time physiological coupling strip showing **Cause → Cardiopulmonary Effect → 1-Click Bedside Intervention**.
+- **Audio Architecture:** Single shared `AudioContext` unifying Cardiac QRS/SpO₂ tones with Dräger pneumatic flow modulation, HFO pulse hum, cuff-leak hiss, rotary ticks, confirm chimes, and IEC 60601-1-8 Annex F 4-harmonic Ventilation alarm melodies via `arbitrateAlarmAudio`.

@@ -3,7 +3,7 @@
  */
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { Check, Copy, Info, Monitor, QrCode, Smartphone, Users, Wifi } from 'lucide-react';
+import { Check, Columns2, Copy, Info, Monitor, QrCode, Smartphone, Users, Wifi, Wind } from 'lucide-react';
 import type { RoomRoster, ViewMode } from '../types/monitor';
 import type { NetworkInfo, SyncStatus, SyncTransport } from '../sync/useRoomSync';
 import { ClinicalDialog } from './ui/ClinicalDialog';
@@ -31,7 +31,7 @@ export const SyncPairModal: React.FC<SyncPairModalProps> = ({
   buildPairUrl,
   onClose,
 }) => {
-  const [targetRole, setTargetRole] = useState<'controller' | 'monitor'>('controller');
+  const [targetRole, setTargetRole] = useState<'controller' | 'monitor' | 'ventilator' | 'dual_icu'>('controller');
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [joinInput, setJoinInput] = useState(roomCode);
   const [copied, setCopied] = useState(false);
@@ -87,29 +87,29 @@ export const SyncPairModal: React.FC<SyncPairModalProps> = ({
     >
       <div className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-12">
         <div className="flex flex-col items-center justify-center rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] p-4 sm:col-span-5">
-          <div className="mb-3 grid w-full grid-cols-2 border-b border-[var(--vp-border)]">
-            <button
-              type="button"
-              onClick={() => setTargetRole('controller')}
-              className={`flex cursor-pointer items-center justify-center gap-1.5 border-b-2 py-2 text-xs font-bold transition ${
-                targetRole === 'controller'
-                  ? 'border-[var(--alnas-cyan)] text-[var(--alnas-cyan-strong)]'
-                  : 'border-transparent text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
-              }`}
-            >
-              <Smartphone className="h-3.5 w-3.5" /> Phone Remote
-            </button>
-            <button
-              type="button"
-              onClick={() => setTargetRole('monitor')}
-              className={`flex cursor-pointer items-center justify-center gap-1.5 border-b-2 py-2 text-xs font-bold transition ${
-                targetRole === 'monitor'
-                  ? 'border-[var(--alnas-cyan)] text-[var(--alnas-cyan-strong)]'
-                  : 'border-transparent text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
-              }`}
-            >
-              <Monitor className="h-3.5 w-3.5" /> Student Screen
-            </button>
+          <div className="mb-3 grid w-full grid-cols-2 gap-1 border-b border-[var(--vp-border)] pb-2">
+            {(
+              [
+                { id: 'controller', label: 'Phone Remote', icon: Smartphone },
+                { id: 'monitor', label: 'Cardiac Screen', icon: Monitor },
+                { id: 'ventilator', label: 'Dräger Screen', icon: Wind },
+                { id: 'dual_icu', label: 'Dual ICU', icon: Columns2 },
+              ] as const
+            ).map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setTargetRole(id)}
+                className={`flex min-h-[34px] cursor-pointer items-center justify-center gap-1 rounded border text-[12px] font-bold transition ${
+                  targetRole === id
+                    ? 'border-[var(--alnas-cyan)] bg-[var(--vp-active-bg)] text-[var(--alnas-cyan-strong)]'
+                    : 'border-[var(--vp-border)] bg-[var(--vp-surface)] text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{label}</span>
+              </button>
+            ))}
           </div>
 
           {qrDataUrl ? (
@@ -131,6 +131,10 @@ export const SyncPairModal: React.FC<SyncPairModalProps> = ({
             <div className="mt-0.5 text-[13px] text-[var(--vp-muted)]">
               {targetRole === 'controller'
                 ? 'Opens Mobile Instructor Remote'
+                : targetRole === 'ventilator'
+                ? 'Opens Fullscreen Dräger Ventilator'
+                : targetRole === 'dual_icu'
+                ? 'Opens Dual Cardiopulmonary ICU Station'
                 : 'Opens Fullscreen Bedside Monitor (1-to-Many)'}
             </div>
           </div>
@@ -189,15 +193,31 @@ export const SyncPairModal: React.FC<SyncPairModalProps> = ({
                 href={`?mode=monitor&room=${roomCode}`}
                 target="_blank"
                 rel="noreferrer"
-                className="flex min-h-[38px] items-center justify-center rounded-md border border-[var(--vp-border)] bg-[var(--vp-surface)] text-[13px] font-semibold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"
+                className="flex min-h-[36px] items-center justify-center rounded-md border border-[var(--vp-border)] bg-[var(--vp-surface)] text-[12.5px] font-semibold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"
               >
                 Open Monitor Tab ↗
+              </a>
+              <a
+                href={`?mode=ventilator&room=${roomCode}`}
+                target="_blank"
+                rel="noreferrer"
+                className="flex min-h-[36px] items-center justify-center rounded-md border border-[var(--vp-border)] bg-[var(--vp-surface)] text-[12.5px] font-semibold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"
+              >
+                Open Dräger Tab ↗
+              </a>
+              <a
+                href={`?mode=dual_icu&room=${roomCode}`}
+                target="_blank"
+                rel="noreferrer"
+                className="flex min-h-[36px] items-center justify-center rounded-md border border-[var(--vp-border)] bg-[var(--vp-surface)] text-[12.5px] font-semibold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"
+              >
+                Open Dual ICU Tab ↗
               </a>
               <a
                 href={`?mode=controller&room=${roomCode}`}
                 target="_blank"
                 rel="noreferrer"
-                className="flex min-h-[38px] items-center justify-center rounded-md border border-[var(--vp-border)] bg-[var(--vp-surface)] text-[13px] font-semibold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"
+                className="flex min-h-[36px] items-center justify-center rounded-md border border-[var(--vp-border)] bg-[var(--vp-surface)] text-[12.5px] font-semibold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"
               >
                 Open Remote Tab ↗
               </a>

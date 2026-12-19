@@ -31,6 +31,14 @@ class ClinicalAudioEngine {
     return this.ctx;
   }
 
+  public getSharedContext(): AudioContext | null {
+    return this.ensureContext();
+  }
+
+  public getMasterVolume(): number {
+    return this.masterVolume;
+  }
+
   public activate(): boolean {
     const ctx = this.ensureContext();
     if (!ctx) return false;

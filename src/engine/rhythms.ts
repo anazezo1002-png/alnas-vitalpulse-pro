@@ -1,5 +1,6 @@
 /** Comprehensive library of 29 cardiac rhythms, clinical presets, and default patient state. */
 import type { PatientState, RhythmDefinition, RhythmId } from '../types/monitor';
+import { createDefaultVentState } from './ventilator';
 
 export const RHYTHMS: RhythmDefinition[] = [
   // ── SINUS ───────────────────────────────────────────────────────────────────
@@ -636,17 +637,7 @@ export function createDefaultPatientState(): PatientState {
       shockCount: 0,
       lastShockAt: null,
     },
-    vent: {
-      enabled: false,
-      mode: 'AC-VC',
-      vtMl: 480,
-      rrSet: 14,
-      peep: 5,
-      fio2: 40,
-      ieRatio: 2.0,
-      pressureSupport: 10,
-      pathology: 'normal',
-    },
+    vent: createDefaultVentState('adult'),
     labs: {
       ph: 7.4,
       paco2: 40,

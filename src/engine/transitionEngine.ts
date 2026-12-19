@@ -103,5 +103,12 @@ export function interpolatePatientState(
       stElevationMm: Number(lerpNumber(from.morphology.stElevationMm, to.morphology.stElevationMm, t).toFixed(1)),
       potassium: Number(lerpNumber(from.morphology.potassium, to.morphology.potassium, t).toFixed(1)),
     },
+    vent: {
+      ...to.vent,
+      vtMl: Math.round(lerpNumber(from.vent.vtMl, to.vent.vtMl, t)),
+      rrSet: Math.round(lerpNumber(from.vent.rrSet, to.vent.rrSet, t)),
+      peep: Number(lerpNumber(from.vent.peep, to.vent.peep, t).toFixed(1)),
+      fio2: Math.round(lerpNumber(from.vent.fio2, to.vent.fio2, t)),
+    },
   };
 }

@@ -48,12 +48,15 @@ import type {
   RhythmCategory,
   RhythmId,
   StemiTerritory,
+  VentilatorState,
+  VentManeuver,
 } from '../types/monitor';
 import { computeMap, RHYTHM_CATEGORIES, RHYTHM_MAP, RHYTHMS } from '../engine/rhythms';
 import { CLINICAL_SCENARIOS, DRUGS, getDynamicDrugDose } from '../engine/pharmacology';
 import { PATIENT_PROFILES } from '../engine/patientProfiles';
 import { AllVitalsBar } from './AllVitalsBar';
 import { WaveformCanvas } from './WaveformCanvas';
+import { VentRemoteControls } from './drager/VentRemoteControls';
 
 interface CustomPreset {
   id: string;
@@ -72,12 +75,19 @@ interface ControllerViewProps {
   onGiveDrug: (drugId: string) => void;
   onApplyScenario: (scenarioId: string, transitionSec: number) => void;
   onResetDefault: () => void;
+  onUpdateVent?: (patch: Partial<VentilatorState>, reason?: string) => void;
+  onTriggerManeuver?: (kind: VentManeuver, durationSec?: number) => void;
+  onPauseVentAudio?: () => void;
+  onApplyCoupledCase?: (caseId: string) => void;
+  onApplyCoupledRescue?: (caseId: string) => void;
+  activeManeuver?: VentManeuver;
+  isDarkTheme?: boolean;
   syncStatus: string;
   connectedDevices?: number;
   lastToast: string | null;
 }
 
-type ControllerTab = 'rhythms' | 'vitals' | 'drugs' | 'cases' | 'screen';
+type ControllerTab = 'rhythms' | 'vitals' | 'drager' | 'drugs' | 'cases' | 'screen';
 
 const TRANSITION_OPTIONS = [0, 5, 15, 30, 60] as const;
 const STORAGE_KEY = 'alnas-vitalpulse-presets-v2';
@@ -266,6 +276,13 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
   onGiveDrug,
   onApplyScenario,
   onResetDefault,
+  onUpdateVent,
+  onTriggerManeuver,
+  onPauseVentAudio,
+  onApplyCoupledCase,
+  onApplyCoupledRescue,
+  activeManeuver = 'none',
+  isDarkTheme = false,
   syncStatus,
   connectedDevices = 1,
   lastToast,
@@ -469,8 +486,8 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
         </div>
       </div>
 
-      {/* LIVE OSCILLOSCOPE MINI-PREVIEW (So phone instructor sees what students see!) */}
-      {showLivePreview && (
+      {/* LIVE OSCILLOSCOPE MINI-PREVIEW (Auto-hidden on Dräger tab since Dräger has its own live waveform preview) */}
+      {showLivePreview && tab !== 'drager' && (
         <div className="border-b border-[var(--vp-border)] bg-[#020a13]">
           <div className="flex items-center justify-between gap-2 whitespace-nowrap border-b border-slate-800/80 px-3 py-1 text-[13px]">
             <span className="vp-num truncate font-bold text-[#00f07a]">
@@ -515,18 +532,19 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
         )}
       </div>
 
-      {/* ALL-VITALS ALWAYS-ON INTERACTIVE SCRUB DECK (ALL 8 VITALS AT ONCE) */}
-      <AllVitalsBar state={state} transitionSec={transitionSec} onPatch={onPatch} />
+      {/* ALL-VITALS ALWAYS-ON INTERACTIVE SCRUB DECK (Hidden on Dräger tab so Ventilator controls sit above the fold on mobile) */}
+      {tab !== 'drager' && <AllVitalsBar state={state} transitionSec={transitionSec} onPatch={onPatch} />}
 
-      {/* 5 CLEAN UNDERLINE SECTION TABS */}
+      {/* 6 CLEAN UNDERLINE SECTION TABS (Scrollable at 390px -> 0px page overflow, 6-col grid on sm+) */}
       <div
         role="tablist"
         aria-label="Controller sections"
-        className="grid grid-cols-5 border-b border-[var(--vp-border)] bg-[var(--vp-surface-alt)] text-[13px] font-bold"
+        className="flex flex-nowrap overflow-x-auto border-b border-[var(--vp-border)] bg-[var(--vp-surface-alt)] text-[12.5px] font-bold sm:grid sm:grid-cols-6"
       >
         {[
           { id: 'rhythms', label: 'Rhythms', icon: Activity },
           { id: 'vitals', label: 'Wave/ECG', icon: Sliders },
+          { id: 'drager', label: 'Dräger', icon: Wind },
           { id: 'drugs', label: 'Drugs', icon: Pill },
           { id: 'cases', label: 'Cases', icon: Sparkles },
           { id: 'screen', label: 'Screen', icon: Cast },
@@ -537,13 +555,13 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
             role="tab"
             aria-selected={tab === id}
             onClick={() => setTab(id as ControllerTab)}
-            className={`flex min-h-[44px] cursor-pointer flex-col items-center justify-center gap-0.5 border-b-2 px-1 py-1.5 transition sm:flex-row sm:gap-1.5 ${
+            className={`flex min-h-[44px] min-w-[74px] flex-1 shrink-0 cursor-pointer flex-col items-center justify-center gap-0.5 border-b-2 px-1.5 py-1.5 transition sm:min-w-0 sm:flex-row sm:gap-1 ${
               tab === id
                 ? 'border-[var(--alnas-cyan)] bg-[var(--vp-active-bg)] text-[var(--alnas-cyan-strong)]'
                 : 'border-transparent text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
             }`}
           >
-            <Icon className="h-4 w-4" />
+            <Icon className="h-4 w-4 shrink-0" />
             <span className="truncate">{label}</span>
           </button>
         ))}
@@ -1063,6 +1081,22 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
               )}
             </div>
           </div>
+        )}
+
+        {/* ── TAB 3: DRÄGER MECHANICAL VENTILATOR & COUPLED ICU REMOTE ────── */}
+        {tab === 'drager' && (
+          <VentRemoteControls
+            state={state}
+            activeManeuver={activeManeuver}
+            isDarkTheme={isDarkTheme}
+            onUpdateVent={(vp, reason) =>
+              onUpdateVent ? onUpdateVent(vp, reason) : onPatch({ vent: { ...state.vent, ...vp } }, 0, reason)
+            }
+            onTriggerManeuver={(k, d) => onTriggerManeuver?.(k, d)}
+            onPauseVentAudio={() => onPauseVentAudio?.()}
+            onApplyCoupledCase={(id) => onApplyCoupledCase?.(id)}
+            onApplyCoupledRescue={(id) => onApplyCoupledRescue?.(id)}
+          />
         )}
 
         {/* ── TAB 5: REMOTE SCREEN CONTROL, MULTI-LEAD, SENSORS & CUES ─────── */}
