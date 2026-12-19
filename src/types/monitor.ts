@@ -47,8 +47,16 @@ export type RhythmId =
   | 'long_qt'
   | 'hyperkalemia'
   | 'brugada'
+  | 'paced_a'
   | 'paced_v'
-  | 'paced_av';
+  | 'paced_av'
+  | 'paced_vat'
+  | 'paced_biv'
+  | 'paced_fail_capture'
+  | 'paced_undersensing'
+  | 'paced_oversensing'
+  | 'paced_pmt'
+  | 'paced_runaway';
 
 export type AbpVariant = 'normal' | 'poor' | 'underdamped' | 'overdamped' | 'pulseless';
 

@@ -154,7 +154,7 @@ describe('Al Nas VitalPulse Pro — Physiology, PALS & Defib Engines', () => {
     const vs = new VentilatorSynthesizer();
     expect(vs.step({ ...base, pathology: 'normal' }, 0.05).pressureCmH2O).toBeGreaterThanOrEqual(base.peep);
 
-    expect(RHYTHMS.length).toBe(32);
+    expect(RHYTHMS.length).toBe(40);
     const jetState = createDefaultPatientState();
     jetState.rhythm = 'jet';
     jetState.hr = 210;

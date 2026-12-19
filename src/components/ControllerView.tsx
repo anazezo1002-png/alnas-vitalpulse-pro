@@ -628,12 +628,19 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
 
             {filteredRhythms.length === 0 ? (
               <div className="rounded-md border border-dashed border-[var(--vp-border)] p-5 text-center text-[13px] text-[var(--vp-muted)]">
-                No rhythms match &ldquo;{rhythmQuery}&rdquo;. Clear search to view all 32 rhythms.
+                No rhythms match &ldquo;{rhythmQuery}&rdquo;. Clear search to view all {RHYTHMS.length} rhythms.
               </div>
             ) : (
               <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
                 {filteredRhythms.map((r) => {
                   const active = state.rhythm === r.id;
+                  const isPacerFault =
+                    r.id === 'paced_fail_capture' ||
+                    r.id === 'paced_undersensing' ||
+                    r.id === 'paced_oversensing' ||
+                    r.id === 'paced_pmt' ||
+                    r.id === 'paced_runaway';
+                  const isPacerNormal = r.category === 'paced' && !isPacerFault;
                   return (
                     <button
                       key={r.id}
@@ -642,7 +649,7 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
                       className={`flex min-h-[58px] cursor-pointer flex-col items-start justify-between rounded-md border p-2.5 text-left transition ${
                         active
                           ? 'border-[var(--alnas-cyan)] bg-[var(--vp-active-bg)] text-[var(--vp-text)]'
-                          : r.shockable
+                          : r.shockable || isPacerFault
                           ? 'border-[var(--vp-danger-border)] bg-[var(--vp-danger-bg)] text-[var(--vp-text)] hover:border-[var(--alnas-heart)]'
                           : 'border-[var(--vp-border)] bg-[var(--vp-ground)] text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]/60'
                       }`}
@@ -652,6 +659,16 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
                         {r.shockable && (
                           <span className="rounded bg-[#E91C2D]/20 px-1.5 py-0.5 text-[11px] font-bold text-[var(--vp-danger-text)]">
                             SHOCK
+                          </span>
+                        )}
+                        {isPacerFault && (
+                          <span className="rounded bg-[#E91C2D]/20 px-1.5 py-0.5 text-[11px] font-bold text-[var(--vp-danger-text)]">
+                            FAULT
+                          </span>
+                        )}
+                        {isPacerNormal && (
+                          <span className="rounded bg-[var(--vp-ok-bg)] px-1.5 py-0.5 text-[11px] font-bold text-[var(--alnas-emerald)]">
+                            NORM
                           </span>
                         )}
                       </div>

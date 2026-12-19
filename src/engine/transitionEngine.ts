@@ -37,6 +37,36 @@ export function evaluateAlarms(state: PatientState): ActiveAlarm[] {
       });
     } else if (state.rhythm === 'pea' || state.pulseless) {
       alarms.push({ severity: 'high', code: '*** PULSELESS / PEA', message: 'NO MECHANICAL PULSE' });
+    } else if (state.rhythm === 'paced_fail_capture') {
+      alarms.push({
+        severity: 'high',
+        code: '*** PACER LOSS OF CAPTURE',
+        message: 'NON-CAPTURED SPIKES — CHECK LEADS / ↑ mA',
+      });
+    } else if (state.rhythm === 'paced_oversensing') {
+      alarms.push({
+        severity: 'high',
+        code: '*** PACER OVERSENSING',
+        message: 'INAPPROPRIATE PAUSES — CHECK SENSITIVITY',
+      });
+    } else if (state.rhythm === 'paced_runaway') {
+      alarms.push({
+        severity: 'high',
+        code: '*** RUNAWAY PACEMAKER',
+        message: `ERRATIC PACING ${Math.round(state.hr)} BPM — DISCONNECT / MAGNET`,
+      });
+    } else if (state.rhythm === 'paced_undersensing') {
+      alarms.push({
+        severity: 'medium',
+        code: '** PACER UNDERSENSING',
+        message: 'ASYNCHRONOUS SPIKES — R-on-T RISK',
+      });
+    } else if (state.rhythm === 'paced_pmt') {
+      alarms.push({
+        severity: 'medium',
+        code: '** PACER TACHY (PMT)',
+        message: `ENDLESS-LOOP ${Math.round(state.hr)} BPM — APPLY MAGNET`,
+      });
     } else if (state.hr >= hrExtHigh) {
       alarms.push({ severity: 'high', code: '** EXTREME TACHY', message: `HR ${Math.round(state.hr)} > ${hrExtHigh}` });
     } else if (state.hr <= hrExtLow && state.hr > 0) {

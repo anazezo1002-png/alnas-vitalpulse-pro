@@ -377,7 +377,7 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode, ventMod
             prIntervalMs: rhythmId === 'avb_1' ? 280 : rhythmId === 'wpw' ? 88 : 160,
             avRatio: rhythmId === 'avb_2_m2' ? 3 : rhythmId === 'aflutter' ? 2 : cur.morphology.avRatio,
             displayMode:
-              rhythmId === 'brugada' && cur.morphology.displayMode === 'single'
+              (rhythmId === 'brugada' || rhythmId === 'paced_biv') && cur.morphology.displayMode === 'single'
                 ? 'dual_ii_v1'
                 : cur.morphology.displayMode,
             qrsWidthMs:
@@ -388,10 +388,17 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode, ventMod
                   rhythmId === 'avb_3' ||
                   rhythmId === 'paced_v' ||
                   rhythmId === 'paced_av' ||
+                  rhythmId === 'paced_vat' ||
+                  rhythmId === 'paced_fail_capture' ||
+                  rhythmId === 'paced_oversensing' ||
+                  rhythmId === 'paced_pmt' ||
+                  rhythmId === 'paced_runaway' ||
                   rhythmId === 'idioventricular'
                 ? 150
                 : rhythmId === 'wpw' || rhythmId === 'avb_2_m2'
                 ? 130
+                : rhythmId === 'paced_biv'
+                ? 115
                 : 90,
           },
         },

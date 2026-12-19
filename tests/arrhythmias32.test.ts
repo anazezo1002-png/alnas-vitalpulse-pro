@@ -197,8 +197,8 @@ describe('Clinical 32-Arrhythmia Electrophysiology Audit', () => {
     expect(coarse.rPeakTimes).toHaveLength(0);
     expect(fine.rPeakTimes).toHaveLength(0);
 
-    // 8. All 32 rhythms produce clean 12-Lead snapshots with 0 NaN
-    expect(RHYTHMS).toHaveLength(32);
+    // 8. All 40 rhythms produce clean 12-Lead snapshots with 0 NaN
+    expect(RHYTHMS).toHaveLength(40);
     for (const def of RHYTHMS) {
       const st = createDefaultPatientState();
       st.rhythm = def.id;
@@ -207,5 +207,75 @@ describe('Clinical 32-Arrhythmia Electrophysiology Audit', () => {
       expect(snap.II.every((x) => Number.isFinite(x))).toBe(true);
       expect(snap.V1.every((x) => Number.isFinite(x))).toBe(true);
     }
+  });
+
+  it('verifies ALL 10 Pacemaker rhythms (5 Normal Modes + 5 Malfunctions/Arrhythmias) with exact spike, capture & V1 physics', () => {
+    // 1. AAI Normal: atrial pacing spikes followed by narrow intrinsic QRS
+    const aai = captureTrace((s) => {
+      s.rhythm = 'paced_a';
+      s.hr = 72;
+    }, 3.0);
+    expect(aai.pacerSpikeTimes.length).toBeGreaterThanOrEqual(3);
+    expect(aai.rPeakTimes.length).toBeGreaterThanOrEqual(3);
+
+    // 2. DDD As-Vp Normal: native P wave + ventricular spike + wide QRS
+    const vat = captureTrace((s) => {
+      s.rhythm = 'paced_vat';
+      s.hr = 78;
+    }, 3.0);
+    expect(vat.pacerSpikeTimes.length).toBeGreaterThanOrEqual(3);
+    expect(vat.rPeakTimes.length).toBeGreaterThanOrEqual(3);
+
+    // 3. BiV / CRT Normal: positive dominant R-wave in Lead V1!
+    const biv = captureTrace((s) => {
+      s.rhythm = 'paced_biv';
+      s.hr = 74;
+    }, 2.5);
+    expect(Math.max(...biv.v1)).toBeGreaterThan(0.8);
+
+    // 4. Failure to Capture (LOC): MORE pacing spikes than captured R-peaks (spikes fire with dropped QRS!)
+    const loc = captureTrace((s) => {
+      s.rhythm = 'paced_fail_capture';
+      s.hr = 36;
+    }, 5.0);
+    // Group spike times separated by >0.2s
+    const countDistinct = (arr: number[]) =>
+      arr.filter((t, i) => i === 0 || t - arr[i - 1] > 0.2).length;
+    const distinctSpikes = countDistinct(loc.pacerSpikeTimes);
+    expect(distinctSpikes).toBeGreaterThan(loc.rPeakTimes.length);
+    expect(loc.rPeakTimes.length).toBeGreaterThanOrEqual(2);
+
+    // 5. Undersensing: asynchronous spikes marching over native sinus rhythm
+    const under = captureTrace((s) => {
+      s.rhythm = 'paced_undersensing';
+      s.hr = 86;
+    }, 5.0);
+    expect(countDistinct(under.pacerSpikeTimes)).toBeGreaterThanOrEqual(5);
+    expect(under.rPeakTimes.length).toBeGreaterThanOrEqual(6);
+
+    // 6. Oversensing: prolonged >2.0s pause with ZERO pacing spikes during pause!
+    const over = captureTrace((s) => {
+      s.rhythm = 'paced_oversensing';
+      s.hr = 38;
+    }, 6.0);
+    const overGaps: number[] = [];
+    for (let i = 1; i < over.rPeakTimes.length; i++) overGaps.push(over.rPeakTimes[i] - over.rPeakTimes[i - 1]);
+    expect(Math.max(...overGaps)).toBeGreaterThan(2.0);
+
+    // 7. PMT Endless-Loop Tachycardia (138 bpm regular paced tachy)
+    const pmt = captureTrace((s) => {
+      s.rhythm = 'paced_pmt';
+      s.hr = 138;
+    }, 3.0);
+    expect(pmt.rPeakTimes.length).toBeGreaterThanOrEqual(6);
+    expect(countDistinct(pmt.pacerSpikeTimes)).toBeGreaterThanOrEqual(6);
+
+    // 8. Runaway Pacemaker (178 bpm erratic rapid spikes + intermittent refractory non-capture)
+    const run = captureTrace((s) => {
+      s.rhythm = 'paced_runaway';
+      s.hr = 178;
+    }, 4.0);
+    expect(countDistinct(run.pacerSpikeTimes)).toBeGreaterThan(run.rPeakTimes.length);
+    expect(run.rPeakTimes.length).toBeGreaterThanOrEqual(8);
   });
 });

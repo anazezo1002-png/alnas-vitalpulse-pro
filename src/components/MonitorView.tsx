@@ -106,30 +106,32 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
     >
       {/* TELEMETRY STATUS & IEC ALARM STRIP */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--vp-monitor-border)] bg-[var(--vp-surface-alt)] px-3 py-2">
-        <div className="flex min-w-0 items-center gap-1.5">
+        <div className="flex min-w-0 max-w-[44%] items-center gap-1.5">
           {!compact && (
             <>
-              <span className="truncate text-[13px] font-bold text-[var(--vp-text)]">{state.patientLabel}</span>
-              <span className="h-4 w-px shrink-0 bg-[var(--vp-border)]" aria-hidden="true" />
+              <span className="hidden truncate text-[13px] font-bold text-[var(--vp-text)] 2xl:inline">
+                {state.patientLabel}
+              </span>
+              <span className="hidden h-4 w-px shrink-0 bg-[var(--vp-border)] 2xl:inline" aria-hidden="true" />
             </>
           )}
           {!state.hideRhythmBanner ? (
-            <span className="truncate text-[13px] font-bold text-[var(--vp-ecg)]">
+            <span className="truncate text-[13px] font-bold text-[var(--vp-ecg)]" title={rhythmInfo.name}>
               {compact ? rhythmInfo.shortName : rhythmInfo.name}
             </span>
           ) : (
             <span className="rounded bg-[var(--vp-warn-bg)] px-2 py-0.5 text-[12px] font-bold text-[var(--alnas-warm)]">
-              {compact ? 'BLIND OSCE' : 'BLIND OSCE MODE (RHYTHM HIDDEN)'}
+              {compact ? 'BLIND OSCE' : 'BLIND OSCE MODE'}
             </span>
           )}
           {transitionCountdownSec > 0 && (
-            <span className="vp-num rounded bg-[var(--vp-active-bg)] px-2 py-0.5 text-[12px] font-bold text-[var(--alnas-cyan-strong)]">
-              {compact ? `${transitionCountdownSec}s` : `Trending ${transitionCountdownSec}s`}
+            <span className="vp-num shrink-0 rounded bg-[var(--vp-active-bg)] px-2 py-0.5 text-[12px] font-bold text-[var(--alnas-cyan-strong)]">
+              {compact ? `${transitionCountdownSec}s` : `${transitionCountdownSec}s`}
             </span>
           )}
         </div>
 
-        {/* Live Accessible IEC Alarm Banner (Icon + Text — never color-only, WCAG 1.4.1) */}
+        {/* Live Accessible IEC Alarm Banner (Icon + Text — never collapses on long rhythm titles!) */}
         <div className="flex min-w-0 flex-1 items-center justify-center px-1" aria-live="assertive" aria-atomic="true">
           {topAlarm ? (
             <div
@@ -138,8 +140,8 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
               }`}
             >
               <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="truncate">{topAlarm.code}</span>
-              {!compact && <span className="hidden truncate sm:inline">· {topAlarm.message}</span>}
+              <span className="shrink-0">{topAlarm.code}</span>
+              {!compact && <span className="hidden truncate 2xl:inline">· {topAlarm.message}</span>}
               {alarms.length > 1 && (
                 <span className="shrink-0 rounded bg-black/30 px-1.5 text-[12px]">+{alarms.length - 1}</span>
               )}

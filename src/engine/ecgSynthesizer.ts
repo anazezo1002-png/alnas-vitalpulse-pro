@@ -93,6 +93,7 @@ export class EcgSynthesizer {
   private beatElapsedSec = 0;
   private currentBeatDurationSec = 0.8;
   private atrialElapsedSec = 0;
+  private asyncPacerElapsedSec = 0;
   private pacerPhase = 0;
   private beatIndex = 0;
   private lastRhythm: RhythmId | null = null;
@@ -108,6 +109,7 @@ export class EcgSynthesizer {
     this.beatElapsedSec = 0;
     this.currentBeatDurationSec = 0.8;
     this.atrialElapsedSec = 0;
+    this.asyncPacerElapsedSec = 0;
     this.pacerPhase = 0;
     this.beatIndex = 0;
     this.lastRhythm = null;
@@ -169,7 +171,9 @@ export class EcgSynthesizer {
       rhythm !== 'afib' &&
       rhythm !== 'mat' &&
       rhythm !== 'vtach_poly' &&
-      rhythm !== 'sinus_pause'
+      rhythm !== 'sinus_pause' &&
+      rhythm !== 'paced_oversensing' &&
+      rhythm !== 'paced_runaway'
     ) {
       this.currentBeatDurationSec = nominalDur;
     }
@@ -217,18 +221,53 @@ export class EcgSynthesizer {
       }
     }
 
+    // Independent asynchronous pacer clock for Pacemaker Undersensing (marches blindly at 72/min -> R-on-T risk!)
+    let undersenseSpikeMv = 0;
+    if (!tcpCapturing && rhythm === 'paced_undersensing') {
+      const asyncPeriod = 60 / 72; // 0.833s fixed unsensed pacer escape rate
+      this.asyncPacerElapsedSec = (this.asyncPacerElapsedSec + dt) % asyncPeriod;
+      const asyncMs = this.asyncPacerElapsedSec * 1000;
+      if (asyncMs >= 140 && asyncMs <= 146) {
+        undersenseSpikeMv = 1.85;
+        pacerSpike = true;
+      } else if (asyncMs > 146 && asyncMs <= 153) {
+        undersenseSpikeMv = -0.36;
+      }
+    }
+
     // Compute QRS anchor time inside current beat (in seconds)
     const qrsTimeSec = this.getQrsAnchorSec(state, tcpCapturing);
     const dtMs = (this.beatElapsedSec - qrsTimeSec) * 1000;
+    const fc = this.getFastCompress();
 
-    // Flag native VVI / DDD pacing spikes cleanly for monitor marker rendering
-    if (!tcpCapturing && (rhythm === 'paced_v' || rhythm === 'paced_av')) {
-      if (dtMs >= -46 && dtMs <= -39) pacerSpike = true;
-      if (rhythm === 'paced_av' && dtMs >= -184 && dtMs <= -177) pacerSpike = true;
+    // Flag native pacemaker spikes cleanly for monitor marker rendering across all paced modes
+    if (!tcpCapturing) {
+      if (rhythm === 'paced_a' && dtMs >= -188 * fc && dtMs <= -181 * fc) {
+        pacerSpike = true;
+      } else if (
+        rhythm === 'paced_v' ||
+        rhythm === 'paced_av' ||
+        rhythm === 'paced_vat' ||
+        rhythm === 'paced_biv' ||
+        rhythm === 'paced_fail_capture' ||
+        rhythm === 'paced_oversensing' ||
+        rhythm === 'paced_pmt' ||
+        rhythm === 'paced_runaway'
+      ) {
+        const vSpikeStart = rhythm === 'paced_biv' ? -36 * fc : -46 * fc;
+        const vSpikeEnd = rhythm === 'paced_biv' ? -29 * fc : -39 * fc;
+        if (dtMs >= vSpikeStart && dtMs <= vSpikeEnd) pacerSpike = true;
+        if (rhythm === 'paced_av' && dtMs >= -184 * fc && dtMs <= -177 * fc) pacerSpike = true;
+      }
     }
 
     // Compute pure Lead II cardiac voltage
     let baseII = this.computeBaseLeadII(state, effectiveHr, tcpCapturing, qrsTimeSec, atrialPeriodSec);
+
+    // Superimpose blind asynchronous pacemaker spike in Undersensing
+    if (undersenseSpikeMv !== 0) {
+      baseII += undersenseSpikeMv;
+    }
 
     // Add non-capturing TCP spike if TCP is on but below capture threshold
     if (defib.pacerActive && !tcpCapturing && tcpSpikeVoltage > 0) {
@@ -271,6 +310,15 @@ export class EcgSynthesizer {
         if (rhythm === 'brugada') {
           // Authentic un-inverted Brugada Type-1 in V1: P wave + rSr' + coved high ST (>=2mm) -> deep symmetric negative T!
           val = this.computeBrugadaV1(dtMs, fastCompress, this.currentPrMs);
+        } else if (rhythm === 'paced_biv') {
+          // Classic CRT / BiV hallmark: positive dominant R-wave in Lead V1 proving LV lateral wall capture!
+          let bivV1 = 0.11 * gauss(dtMs, -155 * fastCompress, 20 * fastCompress);
+          if (dtMs >= -36 * fastCompress && dtMs <= -30 * fastCompress) bivV1 += 1.65;
+          else if (dtMs > -30 * fastCompress && dtMs <= -24 * fastCompress) bivV1 -= 0.30;
+          bivV1 += 0.96 * gauss(dtMs, 4 * fastCompress, 18 * fastCompress);
+          bivV1 += -0.24 * gauss(dtMs, 36 * fastCompress, 16 * fastCompress);
+          bivV1 += -0.26 * gauss(dtMs, 168 * fastCompress, 46 * fastCompress);
+          val = bivV1;
         } else if (rhythm === 'aflutter') {
           // Classic positive discrete flutter waves in V1 + rS QRS
           const fPhase = this.atrialElapsedSec / atrialPeriodSec;
@@ -358,6 +406,10 @@ export class EcgSynthesizer {
       const ratio = Math.max(2, Math.min(5, Math.round(state.morphology.avRatio || 3)));
       return basePeriod * ((ratio - 1) / ratio);
     }
+    if (state.rhythm === 'paced_fail_capture') {
+      // Pacing spikes fire at 2x ventricular HR (e.g. 72/min for 36 bpm actual capture) -> 1:1 capture/loss alternation
+      return Math.max(0.45, basePeriod * 0.5);
+    }
     return basePeriod;
   }
 
@@ -382,6 +434,13 @@ export class EcgSynthesizer {
     } else if (!tcpCapturing && rhythm === 'sinus_pause') {
       // Normal beats interrupted every 4th beat by a crisp ~2.4s flat isoelectric pause!
       this.currentBeatDurationSec = idx % 4 === 3 ? Math.max(2.35, basePeriod * 2.35) : basePeriod;
+    } else if (!tcpCapturing && rhythm === 'paced_oversensing') {
+      // Normal VVI paced beats (~70/min = 0.86s) interrupted every 3rd beat by a 2.45s NO-SPIKE inhibited pause!
+      this.currentBeatDurationSec = idx % 3 === 2 ? 2.45 : 0.86;
+    } else if (!tcpCapturing && rhythm === 'paced_runaway') {
+      // Erratic rapid generator malfunction (~165-195 bpm)
+      const r01 = (hashNoise(idx * 4.37 + 0.9) + 1) * 0.5;
+      this.currentBeatDurationSec = Math.max(0.24, basePeriod * (0.88 + r01 * 0.24));
     } else {
       this.currentBeatDurationSec = this.computeNominalBeatDuration(state, effectiveHr, tcpCapturing);
     }
@@ -419,6 +478,14 @@ export class EcgSynthesizer {
       this.currentBeatDropped = false;
       const focus = idx % 3;
       this.currentPrMs = focus === 0 ? 120 : focus === 1 ? 168 : 215; // Varying PR per ectopic atrial focus
+    } else if (!tcpCapturing && rhythm === 'paced_fail_capture') {
+      // Every 2nd pacing spike fails to capture myocardium (spike visible, ZERO QRS & ZERO pulse!)
+      this.currentBeatDropped = idx % 2 === 1;
+      this.currentPrMs = morphology.prIntervalMs;
+    } else if (!tcpCapturing && rhythm === 'paced_runaway') {
+      // At ~180+ bpm, every 5th erratic spike hits myocardial refractory period (non-capture)
+      this.currentBeatDropped = idx % 5 === 4;
+      this.currentPrMs = morphology.prIntervalMs;
     } else {
       this.currentBeatDropped = false;
       this.currentPrMs = morphology.prIntervalMs;
@@ -439,8 +506,8 @@ export class EcgSynthesizer {
       const pAnchor = Math.min(0.11, dur * 0.15);
       return Math.min(dur * 0.65, pAnchor + this.currentPrMs / 1000);
     }
-    // Sinus pause: keep normal beat positioned near start so remainder is a crisp 1.8s+ flat pause!
-    if (state.rhythm === 'sinus_pause') {
+    // Sinus pause & Pacemaker Oversensing: anchor beat early so pause tail is cleanly >1.8s flat!
+    if (state.rhythm === 'sinus_pause' || state.rhythm === 'paced_oversensing') {
       return 0.25;
     }
     // 1st-degree AVB needs space before QRS for 280ms+ PR interval
@@ -497,26 +564,87 @@ export class EcgSynthesizer {
 
     const qrsScale = Math.max(0.7, Math.min(2.4, morphology.qrsWidthMs / 90));
 
-    // 3. Transcutaneous Pacing Capture OR Native VVI / DDD Paced Rhythm
-    if (tcpCapturing || rhythm === 'paced_v' || rhythm === 'paced_av') {
+    // 3. Transcutaneous Pacing Capture OR All Normal & Malfunction Ventricular/Dual Pacemaker Rhythms
+    if (
+      tcpCapturing ||
+      rhythm === 'paced_v' ||
+      rhythm === 'paced_av' ||
+      rhythm === 'paced_vat' ||
+      rhythm === 'paced_biv' ||
+      rhythm === 'paced_fail_capture' ||
+      rhythm === 'paced_oversensing' ||
+      rhythm === 'paced_pmt' ||
+      rhythm === 'paced_runaway'
+    ) {
       let v = 0;
+
+      // 3a. Atrial activity before ventricular spike
       if (!tcpCapturing && rhythm === 'paced_av') {
-        // Sharp Atrial pacing spike + biphasic tail + paced P wave
-        if (dtMs >= -184 && dtMs <= -178) v += 1.55;
-        else if (dtMs > -178 && dtMs <= -171) v -= 0.32;
+        // DDD (Ap-Vp): Atrial spike + biphasic tail + paced P wave
+        if (dtMs >= -184 * fc && dtMs <= -178 * fc) v += 1.55;
+        else if (dtMs > -178 * fc && dtMs <= -171 * fc) v -= 0.32;
         v += 0.14 * gauss(dtMs, -138 * fc, 22 * fc);
+      } else if (!tcpCapturing && (rhythm === 'paced_vat' || rhythm === 'paced_biv')) {
+        // DDD (As-Vp) & BiV/CRT: Native upright sinus P wave (NO atrial spike!)
+        v += 0.16 * gauss(dtMs, -158 * fc, 22 * fc);
       }
-      // Razor-sharp Ventricular pacing spike (-46..-40 ms) + capacitor tail
-      if (dtMs >= -46 * fc && dtMs <= -40 * fc) {
+
+      // 3b. Ventricular pacing spike (fires on schedule even during Loss of Capture & Runaway refractory!)
+      const spStart = rhythm === 'paced_biv' ? -36 * fc : -46 * fc;
+      const spMid = rhythm === 'paced_biv' ? -30 * fc : -40 * fc;
+      const spEnd = rhythm === 'paced_biv' ? -24 * fc : -33 * fc;
+      if (dtMs >= spStart && dtMs <= spMid) {
         v += 1.88;
-      } else if (dtMs > -40 * fc && dtMs <= -33 * fc) {
+      } else if (dtMs > spMid && dtMs <= spEnd) {
         v -= 0.38;
       }
-      // Wide LBBB-like paced QRS (~155 ms) + discordant inverted T wave
+
+      // Failure to Capture / Runaway refractory non-capture -> spike fired, ZERO myocardial depolarization!
+      if (!tcpCapturing && this.currentBeatDropped) {
+        return v;
+      }
+
+      // 3c. Paced QRS + T morphology
+      if (!tcpCapturing && rhythm === 'paced_biv') {
+        // BiV / CRT: narrower resynchronized QRS (~115 ms) + concordant/flat T
+        v += -0.18 * gauss(dtMs, -16 * fc, 10 * fc);
+        v += 1.15 * gauss(dtMs, 2 * fc, 17 * fc);
+        v += -0.34 * gauss(dtMs, 26 * fc, 14 * fc);
+        v += 0.16 * gauss(dtMs, 175 * fc, 44 * fc);
+        return v;
+      }
+
+      // Standard wide LBBB-like RV paced QRS (~155 ms) + discordant inverted T wave
       v += -0.22 * gauss(dtMs, -24 * fc, 14 * fc);
       v += 1.08 * gauss(dtMs, 4 * fc, 26 * fc);
       v += -0.68 * gauss(dtMs, 42 * fc, 24 * fc);
-      v += -0.36 * gauss(dtMs, 175 * fc, 54 * fc);
+      v += -0.36 * gauss(dtMs, 175 * fc, 52 * fc);
+
+      // Pacemaker-Mediated Tachycardia (PMT): subtle retrograde inverted P wave tucked after QRS!
+      if (!tcpCapturing && rhythm === 'paced_pmt') {
+        v += -0.14 * gauss(dtMs, 130 * fc, 18 * fc);
+      }
+
+      // Pacemaker Oversensing: subtle skeletal myopotential noise during prolonged inhibited pause
+      if (!tcpCapturing && rhythm === 'paced_oversensing' && this.beatIndex % 3 === 2 && dtMs > 450 && dtMs < 1500) {
+        v +=
+          0.025 * Math.sin(2 * Math.PI * 38 * t) +
+          0.020 * Math.sin(2 * Math.PI * 63 * t + 0.7);
+      }
+
+      return v;
+    }
+
+    // 3d. Normal Atrial Pacing (AAI): Atrial spike -> paced P -> normal PR -> NARROW intrinsic QRS -> upright T!
+    if (rhythm === 'paced_a') {
+      let v = 0;
+      if (dtMs >= -188 * fc && dtMs <= -182 * fc) v += 1.65;
+      else if (dtMs > -182 * fc && dtMs <= -175 * fc) v -= 0.30;
+      v += 0.16 * gauss(dtMs, -150 * fc, 21 * fc);
+      v += -0.14 * gauss(dtMs, -19 * fc, 6.2 * fc);
+      v += 1.26 * gauss(dtMs, 0, 9.5 * fc);
+      v += -0.28 * gauss(dtMs, 20 * fc, 7.6 * fc);
+      v += 0.30 * gauss(dtMs, 225 * fc, 42 * fc);
       return v;
     }
 
@@ -816,6 +944,8 @@ export function generate12LeadSnapshot(
       ) {
         if (state.rhythm === 'brugada') {
           val = rawV1 * 0.92;
+        } else if (state.rhythm === 'paced_biv') {
+          val = rawV1 * 0.85;
         } else if (phase < 0.42) {
           val = -0.35 * rawII + 0.48 * gauss(phase, 0.31, 0.016);
         }
