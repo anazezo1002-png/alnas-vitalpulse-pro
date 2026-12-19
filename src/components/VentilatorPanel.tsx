@@ -119,12 +119,12 @@ export const VentilatorPanel: React.FC<VentilatorPanelProps> = ({
         <div className="space-y-3 lg:col-span-4">
           <div className="grid grid-cols-2 divide-x divide-y divide-[var(--vp-border)] overflow-hidden rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)]">
             <div className="p-3">
-              <div className="text-[13px] font-semibold text-[#0B6A9B]">Peak (PIP)</div>
+              <div className="text-[13px] font-semibold text-[var(--alnas-cyan-strong)]">Peak (PIP)</div>
               <div className="vp-num mt-0.5 text-2xl font-bold text-[var(--vp-text)]">{tel.pip}</div>
               <div className="text-[12px] text-[var(--vp-muted)]">mbar</div>
             </div>
             <div className="p-3">
-              <div className="text-[13px] font-semibold text-[#B45309]">Plateau (Pplat)</div>
+              <div className="text-[13px] font-semibold text-[var(--alnas-warm)]">Plateau (Pplat)</div>
               <div className="vp-num mt-0.5 text-2xl font-bold text-[var(--vp-text)]">{tel.pplat}</div>
               <div className="text-[12px] text-[var(--vp-muted)]">ΔP {tel.drivingPressure} mbar</div>
             </div>
@@ -143,17 +143,20 @@ export const VentilatorPanel: React.FC<VentilatorPanelProps> = ({
           </div>
 
           <div className="rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] p-3">
-            <div className="mb-2 text-[13px] font-semibold text-[var(--vp-muted)]">Dräger Mode</div>
-            <div className="grid grid-cols-3 border-b border-[var(--vp-border)]">
-              {(['VC-CMV', 'PC-BIPAP', 'SPN-CPAP/PS'] as VentMode[]).map((m) => (
+            <div className="mb-2 text-[13px] font-semibold text-[var(--vp-muted)]">Dräger Mode (All 8 Modes)</div>
+            <div className="grid grid-cols-2 gap-1 sm:grid-cols-4 lg:grid-cols-2">
+              {(
+                ['VC-CMV', 'PC-CMV', 'VC-SIMV', 'PC-BIPAP', 'PC-APRV', 'SPN-CPAP/PS', 'PC-AC+VG', 'PC-HFO'] as VentMode[]
+              ).map((m) => (
                 <button
                   key={m}
                   type="button"
+                  aria-pressed={vent.mode === m}
                   onClick={() => onChangeVent({ mode: m, enabled: true })}
-                  className={`cursor-pointer border-b-2 py-2 text-[12px] font-bold transition ${
+                  className={`min-h-[30px] cursor-pointer rounded border px-2 text-[11.5px] font-bold transition ${
                     vent.mode === m
-                      ? 'border-[#0B88C3] text-[var(--alnas-cyan-strong)]'
-                      : 'border-transparent text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
+                      ? 'border-[var(--alnas-cyan)] bg-[var(--vp-active-bg)] text-[var(--alnas-cyan-strong)]'
+                      : 'border-[var(--vp-border)] bg-[var(--vp-surface)] text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
                   }`}
                 >
                   {m}
@@ -169,9 +172,10 @@ export const VentilatorPanel: React.FC<VentilatorPanelProps> = ({
                 </div>
                 <input
                   type="range"
-                  min={profile === 'infant' ? 15 : 100}
-                  max={profile === 'infant' ? 95 : 850}
-                  step={profile === 'infant' ? 1 : 10}
+                  aria-label="Tidal Volume in mL"
+                  min={profile === 'infant' ? 15 : profile === 'pediatric' ? 60 : 200}
+                  max={profile === 'infant' ? 95 : profile === 'pediatric' ? 320 : 850}
+                  step={profile === 'infant' ? 1 : profile === 'pediatric' ? 5 : 10}
                   value={vent.vtMl}
                   onChange={(e) => onChangeVent({ vtMl: Number(e.target.value), enabled: true })}
                   className="vp-slider mt-1.5 w-full"
@@ -184,6 +188,7 @@ export const VentilatorPanel: React.FC<VentilatorPanelProps> = ({
                 </div>
                 <input
                   type="range"
+                  aria-label="Set respiratory rate per minute"
                   min={6}
                   max={55}
                   step={1}
@@ -199,6 +204,7 @@ export const VentilatorPanel: React.FC<VentilatorPanelProps> = ({
                 </div>
                 <input
                   type="range"
+                  aria-label="PEEP in mbar"
                   min={0}
                   max={22}
                   step={1}
@@ -214,6 +220,7 @@ export const VentilatorPanel: React.FC<VentilatorPanelProps> = ({
                 </div>
                 <input
                   type="range"
+                  aria-label="FiO2 oxygen percentage"
                   min={21}
                   max={100}
                   step={5}

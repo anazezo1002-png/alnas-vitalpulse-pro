@@ -5,6 +5,7 @@
 import type { PatientState } from '../types/monitor';
 import { computeMap } from './rhythms';
 import { PATIENT_PROFILES } from './patientProfiles';
+import { getEffectiveHr, isPatientPulseless, isTcpCapturing } from './clinicalHelpers';
 
 export interface ActiveAlarm {
   severity: 'high' | 'medium';
@@ -17,11 +18,14 @@ export function evaluateAlarms(state: PatientState): ActiveAlarm[] {
   const prof = PATIENT_PROFILES[state.profile || 'adult'];
   const [hrLow, hrHigh] = prof.hrLimits;
   const [hrExtLow, hrExtHigh] = prof.hrExtremeLimits;
+  const tcpCapturing = isTcpCapturing(state);
+  const effHr = getEffectiveHr(state);
+  const pulseless = isPatientPulseless(state);
 
   if (state.sensors.ecg) {
     if (state.morphology.artifact === 'lead_off') {
       alarms.push({ severity: 'medium', code: 'ECG LEAD OFF', message: 'Check ECG electrodes / leads' });
-    } else if (state.rhythm === 'asystole') {
+    } else if (state.rhythm === 'asystole' && !tcpCapturing) {
       alarms.push({ severity: 'high', code: '*** ASYSTOLE', message: 'CARDIAC ARREST — START CPR' });
     } else if (state.rhythm === 'vfib_coarse' || state.rhythm === 'vfib_fine') {
       alarms.push({
@@ -33,17 +37,19 @@ export function evaluateAlarms(state: PatientState): ActiveAlarm[] {
       alarms.push({
         severity: 'high',
         code: state.rhythm === 'torsades' ? '*** TORSADES' : '*** V-TACH',
-        message: `HR ${Math.round(state.hr)} BPM — CHECK PULSE`,
+        message: `HR ${effHr} BPM — CHECK PULSE`,
       });
-    } else if (state.rhythm === 'pea' || state.pulseless) {
+    } else if (state.rhythm === 'agonal') {
+      alarms.push({ severity: 'high', code: '*** AGONAL / ARREST', message: 'PRE-TERMINAL RHYTHM — START CPR' });
+    } else if (state.rhythm === 'pea' || pulseless) {
       alarms.push({ severity: 'high', code: '*** PULSELESS / PEA', message: 'NO MECHANICAL PULSE' });
-    } else if (state.rhythm === 'paced_fail_capture') {
+    } else if (state.rhythm === 'paced_fail_capture' && !tcpCapturing) {
       alarms.push({
         severity: 'high',
         code: '*** PACER LOSS OF CAPTURE',
         message: 'NON-CAPTURED SPIKES — CHECK LEADS / ↑ mA',
       });
-    } else if (state.rhythm === 'paced_oversensing') {
+    } else if (state.rhythm === 'paced_oversensing' && !tcpCapturing) {
       alarms.push({
         severity: 'high',
         code: '*** PACER OVERSENSING',
@@ -53,32 +59,53 @@ export function evaluateAlarms(state: PatientState): ActiveAlarm[] {
       alarms.push({
         severity: 'high',
         code: '*** RUNAWAY PACEMAKER',
-        message: `ERRATIC PACING ${Math.round(state.hr)} BPM — DISCONNECT / MAGNET`,
+        message: `ERRATIC PACING ${effHr} BPM — DISCONNECT / MAGNET`,
       });
-    } else if (state.rhythm === 'paced_undersensing') {
+    } else {
+      // Medium pacer malfunction warnings can coexist with extreme HR alarms
+      if (state.rhythm === 'paced_undersensing') {
+        alarms.push({
+          severity: 'medium',
+          code: '** PACER UNDERSENSING',
+          message: 'ASYNCHRONOUS SPIKES — R-on-T RISK',
+        });
+      } else if (state.rhythm === 'paced_pmt') {
+        alarms.push({
+          severity: 'medium',
+          code: '** PACER TACHY (PMT)',
+          message: `ENDLESS-LOOP ${effHr} BPM — APPLY MAGNET`,
+        });
+      }
+
+      if (effHr <= 0) {
+        alarms.push({ severity: 'high', code: '*** NO HEART RATE', message: 'HR 0 BPM — CHECK PATIENT' });
+      } else if (effHr >= hrExtHigh) {
+        alarms.push({ severity: 'high', code: '** EXTREME TACHY', message: `HR ${effHr} > ${hrExtHigh}` });
+      } else if (effHr <= hrExtLow) {
+        alarms.push({ severity: 'high', code: '** EXTREME BRADY', message: `HR ${effHr} < ${hrExtLow}` });
+      } else if (effHr > hrHigh && state.rhythm !== 'paced_pmt') {
+        alarms.push({ severity: 'medium', code: '* HR HIGH', message: `HR ${effHr} > ${hrHigh}` });
+      } else if (effHr < hrLow) {
+        alarms.push({ severity: 'medium', code: '* HR LOW', message: `HR ${effHr} < ${hrLow}` });
+      }
+    }
+
+    // ST-segment deviation alarm on organized perfusing rhythms (e.g. STEMI >= +2 mm)
+    if (
+      state.morphology.artifact !== 'lead_off' &&
+      !pulseless &&
+      Math.abs(state.morphology.stElevationMm) >= 2.0
+    ) {
+      const st = state.morphology.stElevationMm;
       alarms.push({
         severity: 'medium',
-        code: '** PACER UNDERSENSING',
-        message: 'ASYNCHRONOUS SPIKES — R-on-T RISK',
+        code: st > 0 ? '* ST ELEVATION' : '* ST DEPRESSION',
+        message: `ST ${st > 0 ? '+' : ''}${st.toFixed(1)} mm (${state.morphology.stemiTerritory !== 'none' ? state.morphology.stemiTerritory.toUpperCase() : 'LEAD II'})`,
       });
-    } else if (state.rhythm === 'paced_pmt') {
-      alarms.push({
-        severity: 'medium',
-        code: '** PACER TACHY (PMT)',
-        message: `ENDLESS-LOOP ${Math.round(state.hr)} BPM — APPLY MAGNET`,
-      });
-    } else if (state.hr >= hrExtHigh) {
-      alarms.push({ severity: 'high', code: '** EXTREME TACHY', message: `HR ${Math.round(state.hr)} > ${hrExtHigh}` });
-    } else if (state.hr <= hrExtLow && state.hr > 0) {
-      alarms.push({ severity: 'high', code: '** EXTREME BRADY', message: `HR ${Math.round(state.hr)} < ${hrExtLow}` });
-    } else if (state.hr > hrHigh) {
-      alarms.push({ severity: 'medium', code: '* HR HIGH', message: `HR ${Math.round(state.hr)} > ${hrHigh}` });
-    } else if (state.hr < hrLow && state.hr > 0) {
-      alarms.push({ severity: 'medium', code: '* HR LOW', message: `HR ${Math.round(state.hr)} < ${hrLow}` });
     }
   }
 
-  if (state.sensors.spo2 && !state.pulseless) {
+  if (state.sensors.spo2 && !pulseless) {
     if (state.spo2 < 85) {
       alarms.push({ severity: 'high', code: '*** DESATURATION', message: `SpO₂ ${Math.round(state.spo2)}% < 85%` });
     } else if (state.spo2 < 92) {
@@ -86,7 +113,7 @@ export function evaluateAlarms(state: PatientState): ActiveAlarm[] {
     }
   }
 
-  if ((state.sensors.abp || state.sensors.nibp) && !state.pulseless) {
+  if ((state.sensors.abp || state.sensors.nibp) && !pulseless) {
     const map = computeMap(state.sbp, state.dbp);
     if (state.sbp > 0 && state.sbp < prof.sbpMin) {
       alarms.push({ severity: 'high', code: '*** HYPOTENSION', message: `SBP ${Math.round(state.sbp)} / MAP ${map}` });
@@ -95,13 +122,12 @@ export function evaluateAlarms(state: PatientState): ActiveAlarm[] {
     }
   }
 
-  if (state.sensors.etco2 && (state.capnoVariant === 'apnea' || state.rr === 0)) {
+  if ((state.sensors.etco2 || state.sensors.resp) && !state.cprActive && (state.capnoVariant === 'apnea' || state.rr === 0)) {
     alarms.push({ severity: 'high', code: '*** APNEA', message: 'NO BREATHING DETECTED' });
   } else if (state.sensors.etco2 && state.etco2 > 50) {
     alarms.push({ severity: 'medium', code: '* HYPERCAPNIA', message: `EtCO₂ ${Math.round(state.etco2)} mmHg` });
   }
 
-  // Sort high-priority crisis alarms first
   alarms.sort((a, b) => (a.severity === 'high' && b.severity !== 'high' ? -1 : a.severity !== 'high' && b.severity === 'high' ? 1 : 0));
   return alarms;
 }

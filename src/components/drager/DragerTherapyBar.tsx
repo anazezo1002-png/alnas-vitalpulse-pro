@@ -111,10 +111,16 @@ export const DragerTherapyBar: React.FC<DragerTherapyBarProps> = ({
 
   const timeoutRef = useRef<number | null>(null);
   const throttleRef = useRef<number | null>(null);
-  const dragRef = useRef<{ y: number; startVal: number } | null>(null);
+  const dragRef = useRef<{ y: number; startVal: number; moved: boolean } | null>(null);
+  const justDraggedRef = useRef(false);
 
   const activeSpec = params.find((p) => p.key === selectedKey) || null;
   const useDark = skin === 'classic_blue' || (skin === 'v800_white_blue' && isDarkTheme);
+
+  const clampSpec = (spec: TherapyParamSpec, raw: number): number => {
+    const safe = Math.max(spec.min, Math.min(spec.max, raw));
+    return spec.decimals ? Number(safe.toFixed(spec.decimals)) : Math.round(safe);
+  };
 
   // Reset inactivity 15s auto-cancel whenever user adjusts a selected parameter
   const bumpInactivityCancel = () => {
@@ -131,31 +137,87 @@ export const DragerTherapyBar: React.FC<DragerTherapyBarProps> = ({
     };
   }, []);
 
-  // Keyboard shortcuts when a parameter is selected: Arrows adjust, Enter confirms, Escape cancels
+  const adjustDraft = (spec: TherapyParamSpec, rawNext: number) => {
+    const next = clampSpec(spec, rawNext);
+    if (next === draftValue) return;
+    setDraftValue(next);
+    dragerAudio.playRotaryDetent();
+    bumpInactivityCancel();
+
+    if (quickSet) {
+      if (throttleRef.current !== null) window.clearTimeout(throttleRef.current);
+      throttleRef.current = window.setTimeout(() => {
+        throttleRef.current = null;
+        onUpdateVent({ [spec.key]: next } as Partial<VentilatorState>, `${spec.label} → ${next} ${spec.unit}`);
+      }, 120);
+    }
+  };
+
+  const commitDraft = (spec: TherapyParamSpec, val: number) => {
+    const clean = clampSpec(spec, val);
+    if (timeoutRef.current !== null) {
+      window.clearTimeout(timeoutRef.current);
+      timeoutRef.current = null;
+    }
+    if (throttleRef.current !== null) {
+      window.clearTimeout(throttleRef.current);
+      throttleRef.current = null;
+    }
+    onUpdateVent({ [spec.key]: clean } as Partial<VentilatorState>, `${spec.label} → ${clean} ${spec.unit}`);
+    dragerAudio.playConfirmChime();
+    setSelectedKey(null);
+  };
+
+  const cancelDraft = () => {
+    if (timeoutRef.current !== null) {
+      window.clearTimeout(timeoutRef.current);
+      timeoutRef.current = null;
+    }
+    if (throttleRef.current !== null) {
+      window.clearTimeout(throttleRef.current);
+      throttleRef.current = null;
+    }
+    setSelectedKey(null);
+  };
+
+  const actionsRef = useRef({ activeSpec, draftValue, adjustDraft, commitDraft, cancelDraft });
+  actionsRef.current = { activeSpec, draftValue, adjustDraft, commitDraft, cancelDraft };
+
+  // Scoped keyboard shortcuts when a parameter is selected (ignores open <dialog> or form fields!)
   useEffect(() => {
-    if (!activeSpec) return;
+    if (!selectedKey) return;
     const onKey = (e: KeyboardEvent) => {
+      if (document.querySelector('dialog[open]')) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable ||
+          target.hasAttribute('data-rotary-step'))
+      ) {
+        return;
+      }
+      const { activeSpec: spec, draftValue: val, adjustDraft: adj, commitDraft: commit, cancelDraft: cancel } =
+        actionsRef.current;
+      if (!spec) return;
       if (e.key === 'Escape') {
-        setSelectedKey(null);
+        cancel();
       } else if (e.key === 'Enter') {
         e.preventDefault();
-        commitDraft(activeSpec, draftValue);
+        commit(spec, val);
       } else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
         e.preventDefault();
-        adjustDraft(activeSpec, draftValue + activeSpec.step);
+        adj(spec, val + spec.step);
       } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
         e.preventDefault();
-        adjustDraft(activeSpec, draftValue - activeSpec.step);
+        adj(spec, val - spec.step);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  });
-
-  const clampSpec = (spec: TherapyParamSpec, raw: number): number => {
-    const safe = Math.max(spec.min, Math.min(spec.max, raw));
-    return spec.decimals ? Number(safe.toFixed(spec.decimals)) : Math.round(safe);
-  };
+  }, [selectedKey]);
 
   const selectParam = (spec: TherapyParamSpec) => {
     if (selectedKey === spec.key) {
@@ -169,38 +231,19 @@ export const DragerTherapyBar: React.FC<DragerTherapyBarProps> = ({
     bumpInactivityCancel();
   };
 
-  const adjustDraft = (spec: TherapyParamSpec, rawNext: number) => {
-    const next = clampSpec(spec, rawNext);
-    if (next === draftValue) return;
-    setDraftValue(next);
-    dragerAudio.playRotaryDetent();
-    bumpInactivityCancel();
-
-    if (quickSet) {
-      if (throttleRef.current !== null) window.clearTimeout(throttleRef.current);
-      throttleRef.current = window.setTimeout(() => {
-        onUpdateVent({ [spec.key]: next } as Partial<VentilatorState>, `${spec.label} → ${next} ${spec.unit}`);
-      }, 120);
-    }
-  };
-
-  const commitDraft = (spec: TherapyParamSpec, val: number) => {
-    const clean = clampSpec(spec, val);
-    if (timeoutRef.current !== null) window.clearTimeout(timeoutRef.current);
-    onUpdateVent({ [spec.key]: clean } as Partial<VentilatorState>, `${spec.label} → ${clean} ${spec.unit}`);
-    dragerAudio.playConfirmChime();
-    setSelectedKey(null);
-  };
-
   const handleWheelDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (!activeSpec) return;
     e.currentTarget.setPointerCapture(e.pointerId);
-    dragRef.current = { y: e.clientY, startVal: draftValue };
+    justDraggedRef.current = false;
+    dragRef.current = { y: e.clientY, startVal: draftValue, moved: false };
   };
 
   const handleWheelMove = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (!dragRef.current || !activeSpec) return;
     const dy = dragRef.current.y - e.clientY;
+    if (Math.abs(dy) >= 5) {
+      dragRef.current.moved = true;
+    }
     const steps = Math.round(dy / 12);
     if (steps !== 0) {
       adjustDraft(activeSpec, dragRef.current.startVal + steps * activeSpec.step);
@@ -208,7 +251,15 @@ export const DragerTherapyBar: React.FC<DragerTherapyBarProps> = ({
   };
 
   const handleWheelUp = () => {
+    if (dragRef.current?.moved) {
+      justDraggedRef.current = true;
+    }
     dragRef.current = null;
+  };
+
+  const handleWheelCancel = () => {
+    dragRef.current = null;
+    justDraggedRef.current = false;
   };
 
   const barBg =
@@ -269,11 +320,11 @@ export const DragerTherapyBar: React.FC<DragerTherapyBarProps> = ({
             const liveVal = Number(vent[spec.key] ?? spec.min);
             const shownVal = isSelected ? draftValue : liveVal;
 
-            // Signature Dräger V800 Teal-Green dial (#0E7C6B, >=5.0:1 AA contrast with white) turning Dräger Orange (#C75D00) when touched!
+            // Signature Dräger V800 Teal-Green dial (#0E7C6B, >=5.0:1 AA) turning WCAG AA Dräger Burnt Orange (#B04E00, 5.33:1)!
             const tileCls = isSelected
               ? skin === 'classic_blue'
                 ? 'border-[#FA9E00] bg-[#FEF08A] text-[#1C1917] ring-2 ring-[#FA9E00]/45'
-                : 'border-[#9A4200] bg-[#C75D00] text-white ring-2 ring-[#E97600]/40'
+                : 'border-[#8C3D00] bg-[#B04E00] text-white ring-2 ring-[#B04E00]/40'
               : skin === 'classic_blue'
               ? 'border-[#4878A8] bg-[#214A74] text-white hover:border-[#7DD3FC]'
               : useDark
@@ -289,32 +340,35 @@ export const DragerTherapyBar: React.FC<DragerTherapyBarProps> = ({
                 aria-label={`${spec.label} ${formatVal(spec, shownVal)} ${spec.unit}`}
                 className={`flex ${compact ? 'min-h-[52px] sm:min-w-[58px] rounded-lg px-1.5 py-0.5' : 'min-h-[58px] sm:min-h-[60px] sm:min-w-[82px] rounded-xl px-1.5 sm:px-2.5 py-1'} sm:flex-1 cursor-pointer flex-col items-center justify-center border-2 text-center transition ${tileCls}`}
               >
-                <span className={`${compact ? 'text-[11px]' : 'text-[13px]'} font-bold opacity-95`}>{spec.label}</span>
+                <span className={`${compact ? 'text-[11px]' : 'text-[13px]'} font-bold`}>{spec.label}</span>
                 <span className={`vp-num mt-0.5 ${compact ? 'text-[16px]' : 'text-[19px]'} leading-none font-extrabold`}>
                   {formatVal(spec, shownVal)}
                 </span>
-                <span className={`mt-0.5 ${compact ? 'text-[10.5px]' : 'text-[12px]'} font-semibold opacity-90`}>{spec.unit}</span>
+                <span className={`mt-0.5 ${compact ? 'text-[11px]' : 'text-[12px]'} font-semibold`}>{spec.unit}</span>
               </button>
             );
           })}
         </div>
 
-        {/* Right: Dräger Interactive Turn-and-Press Rotary Confirmation Wheel */}
+        {/* Right: Dräger Interactive Turn-and-Press Rotary Confirmation Wheel (Dark & Light WCAG AA) */}
         {activeSpec ? (
           <div
             className={`flex shrink-0 items-center gap-1.5 rounded-xl border-2 px-2.5 py-1.5 ${
-              skin === 'classic_blue'
+              useDark
                 ? 'border-[#FA9E00] bg-[#0B2035] text-[#FEF08A]'
-                : 'border-[#E97600] bg-[#FFF7ED] text-[#7C2D12]'
+                : 'border-[#B04E00] bg-[#FFF7ED] text-[#7C2D12]'
             }`}
           >
             <button
               type="button"
+              data-rotary-step="true"
               onClick={() => adjustDraft(activeSpec, draftValue - activeSpec.step)}
               aria-label={`Decrease ${activeSpec.label}`}
-              className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-current/30 bg-black/5 hover:bg-black/10"
+              className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-current/35 transition ${
+                useDark ? 'bg-white/10 hover:bg-white/20' : 'bg-black/5 hover:bg-black/10'
+              }`}
             >
-              <Minus className="h-4 w-4" />
+              <Minus className="h-4 w-4" aria-hidden="true" />
             </button>
 
             <button
@@ -322,25 +376,35 @@ export const DragerTherapyBar: React.FC<DragerTherapyBarProps> = ({
               onPointerDown={handleWheelDown}
               onPointerMove={handleWheelMove}
               onPointerUp={handleWheelUp}
+              onPointerCancel={handleWheelCancel}
               onWheel={(e) => {
                 e.preventDefault();
                 adjustDraft(activeSpec, draftValue + (e.deltaY < 0 ? activeSpec.step : -activeSpec.step));
               }}
-              onClick={() => commitDraft(activeSpec, draftValue)}
+              onClick={() => {
+                if (justDraggedRef.current) {
+                  justDraggedRef.current = false;
+                  return;
+                }
+                commitDraft(activeSpec, draftValue);
+              }}
               title="Drag vertically or scroll to adjust, click to CONFIRM"
-              className="flex h-12 w-12 cursor-ns-resize flex-col items-center justify-center rounded-full border-2 border-[#E97600] bg-[#E97600] text-white touch-none hover:brightness-105"
+              className="flex h-12 w-12 cursor-ns-resize flex-col items-center justify-center rounded-full border-2 border-[#944000] bg-[#B04E00] text-white touch-none hover:bg-[#944000]"
             >
-              <Check className="h-4 w-4" />
-              <span className="text-[9.5px] leading-none font-extrabold">OK</span>
+              <Check className="h-4 w-4" aria-hidden="true" />
+              <span className="text-[11px] leading-none font-extrabold">OK</span>
             </button>
 
             <button
               type="button"
+              data-rotary-step="true"
               onClick={() => adjustDraft(activeSpec, draftValue + activeSpec.step)}
               aria-label={`Increase ${activeSpec.label}`}
-              className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-current/30 bg-black/5 hover:bg-black/10"
+              className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-current/35 transition ${
+                useDark ? 'bg-white/10 hover:bg-white/20' : 'bg-black/5 hover:bg-black/10'
+              }`}
             >
-              <Plus className="h-4 w-4" />
+              <Plus className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
         ) : !compact ? (

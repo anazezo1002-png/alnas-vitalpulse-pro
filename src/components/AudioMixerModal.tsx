@@ -267,12 +267,15 @@ export const AudioMixerModal: React.FC<AudioMixerModalProps> = ({
           </button>
           <button
             type="button"
-            onClick={() =>
+            onClick={() => {
+              ensureMasterOn();
               onUpdateMixer({
                 cardiacAlarms: false,
                 ventAlarms: false,
-              })
-            }
+                qrsBeep: true,
+                ventBreath: true,
+              });
+            }}
             className="min-h-[32px] cursor-pointer rounded-md border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2.5 text-[12px] font-bold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"
           >
             Silence All Alarms (Keep Breath &amp; Pulse)
@@ -305,45 +308,45 @@ export const AudioMixerModal: React.FC<AudioMixerModalProps> = ({
               type="button"
               onClick={() => {
                 ensureMasterOn();
-                clinicalAudio.activate();
-                clinicalAudio.playQrsBeep(99, true, false);
+                clinicalAudio.playTestQrsBeep(99);
               }}
               className="flex min-h-[32px] cursor-pointer items-center gap-1 rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2.5 text-[12px] font-bold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"
             >
-              <Play className="h-3 w-3" /> HR Beep
+              <Play className="h-3 w-3" aria-hidden="true" /> HR Beep
             </button>
             <button
               type="button"
               onClick={() => {
                 ensureMasterOn();
+                if (!mixer.defibAndNibp) onUpdateMixer({ defibAndNibp: true });
                 clinicalAudio.activate();
-                clinicalAudio.playDefibShock();
+                clinicalAudio.runWhenUnlocked(() => clinicalAudio.playDefibShock());
               }}
               className="flex min-h-[32px] cursor-pointer items-center gap-1 rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2.5 text-[12px] font-bold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"
             >
-              <Play className="h-3 w-3" /> Shock SFX
+              <Play className="h-3 w-3" aria-hidden="true" /> Shock SFX
             </button>
             <button
               type="button"
               onClick={() => {
                 ensureMasterOn();
-                clinicalAudio.activate();
-                dragerAudio.playConfirmChime();
+                dragerAudio.playTestConfirmChime();
               }}
               className="flex min-h-[32px] cursor-pointer items-center gap-1 rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2.5 text-[12px] font-bold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"
             >
-              <Play className="h-3 w-3" /> Dräger Chime
+              <Play className="h-3 w-3" aria-hidden="true" /> Dräger Chime
             </button>
             <button
               type="button"
               onClick={() => {
                 ensureMasterOn();
+                if (!mixer.auscultation) onUpdateMixer({ auscultation: true });
                 clinicalAudio.activate();
                 clinicalAudio.playAuscultation('heart', 'normal', 'clear', 75, 14);
               }}
               className="flex min-h-[32px] cursor-pointer items-center gap-1 rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2.5 text-[12px] font-bold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"
             >
-              <Play className="h-3 w-3" /> S1/S2 Heart
+              <Play className="h-3 w-3" aria-hidden="true" /> S1/S2 Heart
             </button>
           </div>
         </div>

@@ -8,44 +8,35 @@
       try {
         var params = new URLSearchParams(window.location.search);
         var urlTheme = params.get('theme');
-        var stored = urlTheme === 'light' || urlTheme === 'dark'
-          ? urlTheme
-          : localStorage.getItem('alnas-color-scheme');
+        var stored =
+          urlTheme === 'light' || urlTheme === 'dark'
+            ? urlTheme
+            : localStorage.getItem('alnas-color-scheme');
         if (stored === 'light' || stored === 'dark') {
           document.querySelector('meta[name="color-scheme"]').content = stored;
+          document.documentElement.dataset.theme = stored;
         }
       } catch (e) {}
     </script>
-    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#008FC1" />
-    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#020D19" />
+    <meta name="theme-color" content="#008FC1" />
+    <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <title>Al Nas VitalPulse Pro — Cardiac ICU &amp; PICU Clinical Simulator</title>
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
     <link rel="manifest" href="./manifest.json" />
     <link rel="preconnect" href="https://broker.hivemq.com:8884" crossorigin />
-    <script>
-      try {
-        var h = location.hostname;
-        var priv = h === 'localhost' || h === '127.0.0.1' || /^192\.168\.|^10\.|^172\.(1[6-9]|2\d|3[01])\./.test(h);
-        if (!priv && typeof WebSocket !== 'undefined') {
-          var preWs = new WebSocket('wss://broker.hivemq.com:8884/mqtt', ['mqtt']);
-          preWs.binaryType = 'arraybuffer';
-          window.__vpPreWs = { url: 'wss://broker.hivemq.com:8884/mqtt', ws: preWs };
-        }
-      } catch (e) {}
-    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;700;800&family=Public+Sans:wght@400;500;600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;700;800&family=Public+Sans:wght@400;500;600;700;800&display=swap"
       media="print"
       onload="this.media='all'"
     />
     <noscript>
       <link
         rel="stylesheet"
-        href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;700;800&family=Public+Sans:wght@400;500;600;700&display=swap"
+        href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;700;800&family=Public+Sans:wght@400;500;600;700;800&display=swap"
       />
     </noscript>
   </head>
@@ -67,15 +58,7 @@
     <script>
       if ('serviceWorker' in navigator && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
         window.addEventListener('load', function () {
-          navigator.serviceWorker.register('./sw.js').then(function () {
-            if (!('caches' in window)) return;
-            var urls = [location.origin + location.pathname];
-            document.querySelectorAll('script[src*="/assets/"],link[rel="stylesheet"][href*="/assets/"]').forEach(function (el) {
-              var u = el.getAttribute('src') || el.getAttribute('href');
-              if (u) urls.push(new URL(u, location.href).href);
-            });
-            caches.open('alnas-vp-cache-v4').then(function (c) { c.addAll(urls).catch(function () {}); });
-          }).catch(function () {});
+          navigator.serviceWorker.register('./sw.js').catch(function () {});
         });
       }
     </script>

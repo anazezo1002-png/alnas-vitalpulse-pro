@@ -5,6 +5,15 @@
  */
 import type { ClinicalScenario, PatientState } from '../types/monitor';
 import { PATIENT_PROFILES } from './patientProfiles';
+import { ARREST_RHYTHMS, FIXED_PACEMAKER_RHYTHMS, isPatientPulseless } from './clinicalHelpers';
+
+function raiseClamped(cur: number, delta: number, cap: number): number {
+  return Math.max(cur, Math.min(cap, cur + delta));
+}
+
+function lowerClamped(cur: number, delta: number, floor: number): number {
+  return Math.min(cur, Math.max(floor, cur - delta));
+}
 
 export interface DrugDefinition {
   id: string;
@@ -101,6 +110,8 @@ export const DRUGS: DrugDefinition[] = [
 export function computeDrugEffect(drugId: string, state: PatientState): DrugEffectResult {
   const prof = PATIENT_PROFILES[state.profile || 'adult'];
   const doseText = getDynamicDrugDose(drugId, state.weightKg, state.profile !== 'adult');
+  const pulseless = isPatientPulseless(state);
+  const isArrest = pulseless || ARREST_RHYTHMS.has(state.rhythm);
 
   switch (drugId) {
     case 'adenosine': {
@@ -114,34 +125,69 @@ export function computeDrugEffect(drugId: string, state: PatientState): DrugEffe
             hr: prof.defaultHr,
             sbp: Math.max(state.sbp, prof.defaultSbp),
             dbp: Math.max(state.dbp, prof.defaultDbp),
+            spo2: Math.max(96, state.spo2),
+            etco2: 38,
+            rr: prof.defaultRr,
             pulseless: false,
             abpVariant: 'normal',
+            capnoVariant: 'normal',
             morphology: { ...state.morphology, qrsWidthMs: 90 },
           },
           delayMs: 3200,
           transitionSec: 0,
         };
       }
-      if (state.rhythm === 'aflutter') {
+      if (state.rhythm === 'paced_pmt') {
         return {
           effective: true,
-          message: 'Adenosine transiently increases AV block (4:1), unmasking classic 300 bpm sawtooth F-waves!',
+          message: `Adenosine ${doseText} IV → Blocks retrograde VA limb and breaks Pacemaker-Mediated Tachycardia!`,
           immediatePatch: {
-            hr: 75,
+            rhythm: 'paced_av',
+            hr: Math.min(prof.defaultHr, 75),
+            sbp: Math.max(state.sbp, prof.defaultSbp),
+            dbp: Math.max(state.dbp, prof.defaultDbp),
+            abpVariant: 'normal',
+          },
+          transitionSec: 2,
+        };
+      }
+      if (state.rhythm === 'aflutter') {
+        const origHr = state.hr;
+        const origAvRatio = state.morphology.avRatio;
+        return {
+          effective: true,
+          message: `Adenosine ${doseText} transiently increases AV block (4:1), unmasking classic 300 bpm sawtooth F-waves!`,
+          immediatePatch: {
+            hr: Math.max(55, Math.round(origHr * 0.5)),
             morphology: { ...state.morphology, avRatio: 4 },
           },
           delayedPatch: {
-            hr: 150,
-            morphology: { ...state.morphology, avRatio: 2 },
+            hr: origHr,
+            morphology: { ...state.morphology, avRatio: origAvRatio },
           },
           delayMs: 6500,
           transitionSec: 0,
         };
       }
+      if (state.rhythm === 'wpw') {
+        return {
+          effective: false,
+          message: `CAUTION: Avoid AV nodal blockade (${doseText}) in pre-excited WPW tachycardia — risk of rapid AFib/VF!`,
+          transitionSec: 0,
+        };
+      }
+      if (isArrest || FIXED_PACEMAKER_RHYTHMS.has(state.rhythm)) {
+        return {
+          effective: false,
+          message: `Adenosine ${doseText} has no therapeutic effect on ${state.rhythm.toUpperCase()}.`,
+          transitionSec: 0,
+        };
+      }
+      const slowedHr = lowerClamped(state.hr, Math.round(state.hr * 0.35), 25);
       return {
         effective: false,
-        message: `Adenosine caused brief 2s AV slowing without converting ${state.rhythm.toUpperCase()}.`,
-        immediatePatch: { hr: Math.max(25, Math.round(state.hr * 0.65)) },
+        message: `Adenosine ${doseText} caused brief 2s AV slowing without converting ${state.rhythm.toUpperCase()}.`,
+        immediatePatch: { hr: slowedHr },
         delayedPatch: { hr: state.hr },
         delayMs: 3000,
         transitionSec: 0,
@@ -152,31 +198,59 @@ export function computeDrugEffect(drugId: string, state: PatientState): DrugEffe
       if (state.rhythm === 'avb_2_m2' || state.rhythm === 'avb_3' || state.rhythm === 'idioventricular') {
         return {
           effective: false,
-          message: 'Atropine 1 mg INEFFECTIVE (infranodal block/escape)! Start Transcutaneous Pacing (TCP).',
+          message: `Atropine ${doseText} INEFFECTIVE (infranodal block/escape)! Start Transcutaneous Pacing (TCP).`,
           transitionSec: 0,
         };
       }
-      if (state.pulseless || state.rhythm === 'asystole' || state.rhythm === 'vfib_coarse' || state.rhythm === 'vfib_fine') {
+      if (isArrest) {
         return {
           effective: false,
-          message: 'Atropine is NOT indicated in cardiac arrest (removed from AHA ACLS arrest algorithm).',
+          message: 'Atropine is NOT indicated in cardiac arrest (removed from AHA ACLS/PALS arrest algorithms).',
+          transitionSec: 0,
+        };
+      }
+      if (FIXED_PACEMAKER_RHYTHMS.has(state.rhythm)) {
+        return {
+          effective: false,
+          message: `Atropine ${doseText} does not override an electronic pacemaker generator — reprogram or apply TCP/magnet.`,
+          transitionSec: 0,
+        };
+      }
+      if (
+        state.rhythm === 'svt' ||
+        state.rhythm === 'jet' ||
+        state.rhythm === 'vtach_mono' ||
+        state.rhythm === 'afib' ||
+        state.rhythm === 'aflutter' ||
+        state.hr >= prof.hrLimits[1]
+      ) {
+        return {
+          effective: false,
+          message: `Atropine ${doseText} is NOT indicated for tachyarrhythmias (HR ${Math.round(state.hr)} bpm).`,
           transitionSec: 0,
         };
       }
       return {
         effective: true,
-        message: 'Atropine 1 mg IV → Vagal blockade increases HR and improves perfusion.',
+        message: `Atropine ${doseText} IV → Vagal blockade increases HR and improves perfusion.`,
         immediatePatch: {
           rhythm: state.rhythm === 'sinus_brady' || state.rhythm === 'junctional' ? 'nsr' : state.rhythm,
-          hr: Math.min(135, state.hr + 36),
-          sbp: Math.min(145, state.sbp + 18),
-          dbp: Math.min(90, state.dbp + 10),
+          hr: raiseClamped(state.hr, 36, Math.max(135, prof.defaultHr + 25)),
+          sbp: raiseClamped(state.sbp, 18, prof.sbpMax - 5),
+          dbp: raiseClamped(state.dbp, 10, Math.round(prof.defaultDbp * 1.25)),
         },
         transitionSec: 6,
       };
     }
 
     case 'amiodarone': {
+      if (state.rhythm === 'idioventricular') {
+        return {
+          effective: false,
+          message: 'CONTRAINDICATED: Idioventricular is a life-saving ventricular escape rhythm — antiarrhythmics risk asystole!',
+          transitionSec: 0,
+        };
+      }
       if (state.rhythm === 'vtach_mono' || state.rhythm === 'vtach_poly') {
         return {
           effective: true,
@@ -186,8 +260,12 @@ export function computeDrugEffect(drugId: string, state: PatientState): DrugEffe
             hr: prof.defaultHr,
             sbp: Math.max(prof.sbpMin + 12, state.sbp + 14),
             dbp: Math.max(Math.round(prof.defaultDbp * 0.85), state.dbp + 8),
+            spo2: Math.max(96, state.spo2),
+            etco2: 38,
+            rr: prof.defaultRr,
             pulseless: false,
             abpVariant: 'normal',
+            capnoVariant: 'normal',
             morphology: { ...state.morphology, qrsWidthMs: 90 },
           },
           transitionSec: 5,
@@ -211,8 +289,15 @@ export function computeDrugEffect(drugId: string, state: PatientState): DrugEffe
         return {
           effective: true,
           message: `Amiodarone ${doseText} slows ventricular response rate in AFib/AFlutter.`,
-          immediatePatch: { hr: Math.max(76, state.hr - 38) },
+          immediatePatch: { hr: lowerClamped(state.hr, 38, Math.max(60, prof.hrLimits[0])) },
           transitionSec: 8,
+        };
+      }
+      if (state.rhythm === 'wpw') {
+        return {
+          effective: false,
+          message: `CAUTION: In pre-excited WPW, Procainamide or SYNC cardioversion is preferred over Amiodarone.`,
+          transitionSec: 0,
         };
       }
       return {
@@ -226,33 +311,33 @@ export function computeDrugEffect(drugId: string, state: PatientState): DrugEffe
       if (state.rhythm === 'vfib_fine') {
         return {
           effective: true,
-          message: 'Epinephrine 1 mg IV → Increases coronary perfusion; Fine VF coarsens into shockable Coarse VF!',
-          immediatePatch: { rhythm: 'vfib_coarse', etco2: Math.min(24, state.etco2 + 6) },
+          message: `Epinephrine ${doseText} IV → Increases coronary perfusion; Fine VF coarsens into shockable Coarse VF!`,
+          immediatePatch: { rhythm: 'vfib_coarse', etco2: raiseClamped(state.etco2, 6, 24) },
           transitionSec: 3,
         };
       }
-      if (state.pulseless) {
+      if (pulseless) {
         return {
           effective: true,
-          message: 'Epinephrine 1 mg IV given during arrest — continue CPR and reassess at 2-minute pulse check.',
-          immediatePatch: { etco2: Math.min(26, state.etco2 + 5) },
+          message: `Epinephrine ${doseText} IV given during arrest — continue CPR and reassess at 2-minute pulse check.`,
+          immediatePatch: { etco2: raiseClamped(state.etco2, 5, 26) },
           transitionSec: 4,
         };
       }
       return {
         effective: true,
-        message: 'Epinephrine IV → Strong α/β surge: HR and BP rise rapidly.',
+        message: `Epinephrine ${doseText} IV → Strong α/β surge: HR and BP rise rapidly.`,
         immediatePatch: {
-          hr: Math.min(220, state.hr + 32),
-          sbp: Math.min(220, state.sbp + 34),
-          dbp: Math.min(130, state.dbp + 18),
+          hr: raiseClamped(state.hr, 32, Math.max(220, prof.hrExtremeLimits[1] + 20)),
+          sbp: raiseClamped(state.sbp, 34, Math.max(200, prof.sbpMax + 25)),
+          dbp: raiseClamped(state.dbp, 18, 130),
         },
         transitionSec: 5,
       };
     }
 
     case 'norepinephrine': {
-      if (state.pulseless) {
+      if (pulseless) {
         return {
           effective: false,
           message: 'Infusion ineffective without cardiac output — achieve ROSC first.',
@@ -263,8 +348,8 @@ export function computeDrugEffect(drugId: string, state: PatientState): DrugEffe
         effective: true,
         message: 'Norepinephrine infusion titrated → Systemic vascular resistance & MAP steadily rise.',
         immediatePatch: {
-          sbp: Math.min(170, state.sbp + 28),
-          dbp: Math.min(105, state.dbp + 16),
+          sbp: raiseClamped(state.sbp, 28, Math.max(170, prof.sbpMax)),
+          dbp: raiseClamped(state.dbp, 16, 105),
           abpVariant: 'normal',
         },
         transitionSec: 10,
@@ -272,16 +357,37 @@ export function computeDrugEffect(drugId: string, state: PatientState): DrugEffe
     }
 
     case 'metoprolol': {
-      if (state.pulseless) {
-        return { effective: false, message: 'Contraindicated in pulseless arrest.', transitionSec: 0 };
+      if (isArrest) {
+        return { effective: false, message: 'Contraindicated in pulseless cardiac arrest.', transitionSec: 0 };
+      }
+      if (state.rhythm === 'avb_2_m2' || state.rhythm === 'avb_3' || state.rhythm === 'idioventricular') {
+        return {
+          effective: false,
+          message: 'CONTRAINDICATED: β-blockers worsen high-grade AV block / ventricular escape!',
+          transitionSec: 0,
+        };
+      }
+      if (state.rhythm === 'wpw') {
+        return {
+          effective: false,
+          message: 'CONTRAINDICATED: AV-nodal β-blockade in WPW can accelerate accessory pathway conduction!',
+          transitionSec: 0,
+        };
+      }
+      if (state.hr <= prof.hrExtremeLimits[0]) {
+        return {
+          effective: false,
+          message: `Contraindicated in severe bradycardia (HR ${Math.round(state.hr)} bpm).`,
+          transitionSec: 0,
+        };
       }
       return {
         effective: true,
-        message: 'Metoprolol 5 mg IV → Slows AV nodal conduction & reduces heart rate.',
+        message: `Metoprolol ${doseText} → Slows AV nodal conduction & reduces heart rate.`,
         immediatePatch: {
-          hr: Math.max(48, state.hr - 36),
-          sbp: Math.max(75, state.sbp - 10),
-          dbp: Math.max(45, state.dbp - 6),
+          hr: lowerClamped(state.hr, 36, Math.max(48, prof.hrExtremeLimits[0])),
+          sbp: lowerClamped(state.sbp, 10, Math.max(55, prof.sbpMin - 8)),
+          dbp: lowerClamped(state.dbp, 6, 35),
         },
         transitionSec: 8,
       };
@@ -291,15 +397,20 @@ export function computeDrugEffect(drugId: string, state: PatientState): DrugEffe
       if (state.rhythm === 'torsades') {
         return {
           effective: true,
-          message: 'Magnesium Sulfate 2 g IV → Stabilizes myocardium and terminates Torsades de Pointes!',
+          message: `Magnesium Sulfate ${doseText} IV → Stabilizes myocardium and terminates Torsades de Pointes!`,
           immediatePatch: {
             rhythm: 'nsr',
-            hr: 86,
-            sbp: 112,
-            dbp: 70,
-            spo2: 96,
+            hr: prof.defaultHr,
+            sbp: prof.defaultSbp,
+            dbp: prof.defaultDbp,
+            spo2: Math.max(96, state.spo2),
+            etco2: 38,
+            rr: prof.defaultRr,
             pulseless: false,
-            morphology: { ...state.morphology, qtFactor: 1.05 },
+            cprActive: false,
+            abpVariant: 'normal',
+            capnoVariant: 'normal',
+            morphology: { ...state.morphology, qtFactor: 1.05, qrsWidthMs: 90 },
             labs: { ...state.labs, mg: 2.4 },
           },
           transitionSec: 4,
@@ -307,8 +418,8 @@ export function computeDrugEffect(drugId: string, state: PatientState): DrugEffe
       }
       return {
         effective: true,
-        message: 'Magnesium Sulfate 2 g IV infused; serum Mg²⁺ increased.',
-        immediatePatch: { labs: { ...state.labs, mg: Number((state.labs.mg + 0.8).toFixed(1)) } },
+        message: `Magnesium Sulfate ${doseText} IV infused; serum Mg²⁺ increased.`,
+        immediatePatch: { labs: { ...state.labs, mg: Number(Math.min(5.0, state.labs.mg + 0.8).toFixed(1)) } },
         transitionSec: 4,
       };
     }
@@ -319,54 +430,73 @@ export function computeDrugEffect(drugId: string, state: PatientState): DrugEffe
       return {
         effective: true,
         message: wasHyperK
-          ? 'Calcium Gluconate 2 g IV → Immediate myocardial membrane stabilization! QRS narrows & T-waves normalize.'
-          : 'Calcium Gluconate 1 g IV infused; ionized calcium increased.',
+          ? `Calcium Gluconate ${doseText} IV → Immediate membrane stabilization! QRS narrows & T-waves normalize (shift serum K⁺ next).`
+          : `Calcium Gluconate ${doseText} IV infused; ionized calcium increased.`,
         immediatePatch: {
           rhythm: state.rhythm === 'hyperkalemia' ? 'nsr' : state.rhythm,
-          hr: wasHyperK ? Math.max(72, state.hr + 18) : state.hr,
-          sbp: wasHyperK ? Math.max(110, state.sbp + 16) : state.sbp,
+          hr: wasHyperK ? raiseClamped(state.hr, 18, Math.max(72, prof.defaultHr)) : state.hr,
+          sbp: wasHyperK ? raiseClamped(state.sbp, 16, prof.defaultSbp) : state.sbp,
           morphology: {
             ...state.morphology,
             potassium: wasHyperK ? nextK : state.morphology.potassium,
             qrsWidthMs: 92,
           },
-          labs: { ...state.labs, ca: Number((state.labs.ca + 1.1).toFixed(1)) },
+          labs: { ...state.labs, ca: Number(Math.min(14, state.labs.ca + 1.1).toFixed(1)) },
         },
         transitionSec: 6,
       };
     }
 
     case 'lidocaine': {
+      if (state.rhythm === 'idioventricular') {
+        return {
+          effective: false,
+          message: 'CONTRAINDICATED: Never suppress Idioventricular escape rhythm with Lidocaine — risk of asystole!',
+          transitionSec: 0,
+        };
+      }
+      const convertingVt = state.rhythm === 'vtach_mono';
       return {
         effective: true,
-        message: 'Lidocaine 1.5 mg/kg IV → Suppresses ventricular ectopy & stabilizes ischemic myocardium.',
+        message: `Lidocaine ${doseText} IV → Suppresses ventricular ectopy & stabilizes ischemic myocardium.`,
         immediatePatch: {
-          rhythm: state.rhythm === 'vtach_mono' ? 'nsr' : state.rhythm,
-          hr: state.rhythm === 'vtach_mono' ? 84 : state.hr,
-          pulseless: state.rhythm === 'vtach_mono' ? false : state.pulseless,
-          morphology: { ...state.morphology, ectopy: 'none' },
+          rhythm: convertingVt ? 'nsr' : state.rhythm,
+          hr: convertingVt ? prof.defaultHr : state.hr,
+          sbp: convertingVt ? Math.max(state.sbp, prof.defaultSbp) : state.sbp,
+          dbp: convertingVt ? Math.max(state.dbp, prof.defaultDbp) : state.dbp,
+          spo2: convertingVt ? Math.max(96, state.spo2) : state.spo2,
+          etco2: convertingVt ? 38 : state.etco2,
+          rr: convertingVt ? prof.defaultRr : state.rr,
+          pulseless: convertingVt ? false : state.pulseless,
+          abpVariant: convertingVt ? 'normal' : state.abpVariant,
+          capnoVariant: convertingVt ? 'normal' : state.capnoVariant,
+          morphology: {
+            ...state.morphology,
+            ectopy: 'none',
+            qrsWidthMs: convertingVt ? 90 : state.morphology.qrsWidthMs,
+          },
         },
         transitionSec: 4,
       };
     }
 
     case 'fluid_bolus': {
-      if (state.pulseless) {
+      if (pulseless) {
         return {
           effective: true,
-          message: '500 mL NS Bolus administered (treating potential hypovolemia H&T).',
-          immediatePatch: { cvp: Math.min(20, state.cvp + 2) },
+          message: `${doseText} administered (treating potential hypovolemia H&T).`,
+          immediatePatch: { cvp: raiseClamped(state.cvp, 2, 20) },
           transitionSec: 5,
         };
       }
       return {
         effective: true,
-        message: '500 mL NS Bolus → Preload/CVP rises, BP improves, reflex tachycardia eases.',
+        message: `${doseText} → Preload/CVP rises, BP improves, reflex tachycardia eases.`,
         immediatePatch: {
-          sbp: Math.min(155, state.sbp + 16),
-          dbp: Math.min(95, state.dbp + 9),
-          hr: state.hr > 105 ? state.hr - 14 : state.hr,
-          cvp: Math.min(18, state.cvp + 3),
+          sbp: raiseClamped(state.sbp, 16, Math.max(155, prof.defaultSbp + 18)),
+          dbp: raiseClamped(state.dbp, 9, Math.max(95, prof.defaultDbp + 12)),
+          hr: state.hr > prof.hrLimits[1] ? lowerClamped(state.hr, 14, prof.defaultHr) : state.hr,
+          cvp: raiseClamped(state.cvp, 3, 18),
           abpVariant: state.abpVariant === 'poor' ? 'normal' : state.abpVariant,
         },
         transitionSec: 8,
@@ -393,6 +523,10 @@ export function getDynamicDrugDose(drugId: string, weightKg: number, isPediatric
       return `${Math.min(1, Number((weightKg * 0.01).toFixed(2)))} mg (0.01 mg/kg)`;
     case 'magnesium':
       return `${Math.min(2000, Math.round(weightKg * 50))} mg (50 mg/kg)`;
+    case 'calcium':
+      return `${Math.min(2000, Math.round(weightKg * 60))} mg (60 mg/kg)`;
+    case 'lidocaine':
+      return `${Math.min(100, Math.round(weightKg * 1))} mg (1 mg/kg)`;
     case 'fluid_bolus':
       return `${Math.min(500, Math.round(weightKg * 20))} mL NS (20 mL/kg)`;
     default:

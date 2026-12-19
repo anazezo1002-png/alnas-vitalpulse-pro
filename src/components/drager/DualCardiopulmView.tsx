@@ -1,8 +1,9 @@
 /**
  * Integrated Dual Cardiopulmonary ICU Station (Cardiac Monitor LEFT + Dräger Ventilator RIGHT)
- * with Live Cause → Effect → Bedside Intervention Teaching Strip and Auto-Physiology Coupling.
+ * with Live Cause -> Effect -> Bedside Intervention Teaching Strip and Auto-Physiology Coupling.
+ * Uses matchMedia so hidden mobile/tablet pane does not run a background 60fps canvas loop.
  */
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Activity, ArrowRight, HeartPulse, Link2, RotateCcw, Wind, Zap } from 'lucide-react';
 import type {
   DefibState,
@@ -33,14 +34,18 @@ interface DualCardiopulmViewProps {
   audioActive: boolean;
   transitionCountdownSec: number;
   onToggleTrends: () => void;
-  onBeatPulse: () => void;
+  onBeatPulse?: () => void;
   onToggleMuteAlarms: () => void;
   qrsBeepMuted?: boolean;
+  autoMuteQrsDuringCpr?: boolean;
   onToggleQrsBeep?: () => void;
   onUpdateDefib: (patch: Partial<DefibState>, reason?: string) => void;
   onCharge: () => void;
+  onDisarm?: () => void;
   onDeliverShock: () => void;
+  onApplyMagnet?: () => void;
   onToggleCpr: () => void;
+  cprStartedAt?: number | null;
   onNibpMeasure: () => void;
   onChangeDisplayMode: (mode: EcgDisplayMode) => void;
   onDismissCue: () => void;
@@ -70,11 +75,15 @@ export const DualCardiopulmView: React.FC<DualCardiopulmViewProps> = ({
   onBeatPulse,
   onToggleMuteAlarms,
   qrsBeepMuted,
+  autoMuteQrsDuringCpr = true,
   onToggleQrsBeep,
   onUpdateDefib,
   onCharge,
+  onDisarm,
   onDeliverShock,
+  onApplyMagnet,
   onToggleCpr,
+  cprStartedAt = null,
   onNibpMeasure,
   onChangeDisplayMode,
   onDismissCue,
@@ -86,13 +95,28 @@ export const DualCardiopulmView: React.FC<DualCardiopulmViewProps> = ({
   onResetAll,
 }) => {
   const [mobilePane, setMobilePane] = useState<'cardiac' | 'ventilator'>('ventilator');
+  const [isXl, setIsXl] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(min-width: 1280px)').matches : true
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(min-width: 1280px)');
+    const sync = () => setIsXl(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+
   const reasoning = buildLiveReasoningStrip(state, ventTelemetry);
+  const showCardiacPane = isXl || mobilePane === 'cardiac';
+  const showVentPane = isXl || mobilePane === 'ventilator';
 
   const severityBorder =
     reasoning.severity === 'critical'
-      ? 'border-[#DC2626] bg-[var(--vp-danger-bg)]'
+      ? 'border-[var(--alnas-heart)] bg-[var(--vp-danger-bg)]'
       : reasoning.severity === 'warning'
-      ? 'border-[#E97600] bg-[var(--vp-warn-bg)]'
+      ? 'border-[var(--alnas-warm)] bg-[var(--vp-warn-bg)]'
       : 'border-[var(--vp-border)] bg-[var(--vp-surface)]';
 
   return (
@@ -126,6 +150,7 @@ export const DualCardiopulmView: React.FC<DualCardiopulmViewProps> = ({
                 <button
                   key={c.id}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => onApplyCoupledCase(c.id)}
                   className={`min-h-[30px] shrink-0 cursor-pointer rounded-md border px-2.5 text-[12px] font-bold transition ${
                     active
@@ -147,6 +172,7 @@ export const DualCardiopulmView: React.FC<DualCardiopulmViewProps> = ({
           <div className="flex rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] p-0.5 xl:hidden">
             <button
               type="button"
+              aria-pressed={mobilePane === 'cardiac'}
               onClick={() => setMobilePane('cardiac')}
               className={`flex min-h-[28px] cursor-pointer items-center gap-1 rounded px-2 text-[12px] font-bold ${
                 mobilePane === 'cardiac' ? 'bg-[#0076A3] text-white' : 'text-[var(--vp-muted)]'
@@ -157,6 +183,7 @@ export const DualCardiopulmView: React.FC<DualCardiopulmViewProps> = ({
             </button>
             <button
               type="button"
+              aria-pressed={mobilePane === 'ventilator'}
               onClick={() => setMobilePane('ventilator')}
               className={`flex min-h-[28px] cursor-pointer items-center gap-1 rounded px-2 text-[12px] font-bold ${
                 mobilePane === 'ventilator' ? 'bg-[#0074A8] text-white' : 'text-[var(--vp-muted)]'
@@ -180,50 +207,54 @@ export const DualCardiopulmView: React.FC<DualCardiopulmViewProps> = ({
 
       {/* MAIN SIDE-BY-SIDE CARDIAC MONITOR + DRÄGER VENTILATOR */}
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-2.5 xl:grid-cols-12">
-        <div
-          className={`min-h-0 xl:col-span-6 ${mobilePane === 'cardiac' ? 'block' : 'hidden xl:block'}`}
-        >
-          <MonitorView
-            state={state}
-            stateRef={stateRef}
-            shockSignalRef={shockSignalRef}
-            alarms={alarms}
-            trends={trends}
-            showTrends={showTrends}
-            onToggleTrends={onToggleTrends}
-            onBeatPulse={onBeatPulse}
-            onToggleMuteAlarms={onToggleMuteAlarms}
-            qrsBeepMuted={qrsBeepMuted}
-            onToggleQrsBeep={onToggleQrsBeep}
-            onUpdateDefib={onUpdateDefib}
-            onCharge={onCharge}
-            onDeliverShock={onDeliverShock}
-            onToggleCpr={onToggleCpr}
-            onNibpMeasure={onNibpMeasure}
-            onChangeDisplayMode={onChangeDisplayMode}
-            onDismissCue={onDismissCue}
-            transitionCountdownSec={transitionCountdownSec}
-            compact
-          />
-        </div>
+        {showCardiacPane && (
+          <div className="min-h-0 xl:col-span-6">
+            <MonitorView
+              state={state}
+              stateRef={stateRef}
+              shockSignalRef={shockSignalRef}
+              alarms={alarms}
+              trends={trends}
+              showTrends={showTrends}
+              onToggleTrends={onToggleTrends}
+              onBeatPulse={onBeatPulse}
+              onToggleMuteAlarms={onToggleMuteAlarms}
+              qrsBeepMuted={qrsBeepMuted}
+              autoMuteQrsDuringCpr={autoMuteQrsDuringCpr}
+              onToggleQrsBeep={onToggleQrsBeep}
+              onUpdateDefib={onUpdateDefib}
+              onCharge={onCharge}
+              onDisarm={onDisarm}
+              onDeliverShock={onDeliverShock}
+              onApplyMagnet={onApplyMagnet}
+              onToggleCpr={onToggleCpr}
+              cprStartedAt={cprStartedAt}
+              onNibpMeasure={onNibpMeasure}
+              onChangeDisplayMode={onChangeDisplayMode}
+              onDismissCue={onDismissCue}
+              transitionCountdownSec={transitionCountdownSec}
+              compact
+            />
+          </div>
+        )}
 
-        <div
-          className={`min-h-0 xl:col-span-6 ${mobilePane === 'ventilator' ? 'block' : 'hidden xl:block'}`}
-        >
-          <DragerVentView
-            state={state}
-            tel={ventTelemetry}
-            activeManeuver={activeManeuver}
-            maneuverRemainingSec={maneuverRemainingSec}
-            ventAudioPausedSec={ventAudioPausedSec}
-            isDarkTheme={isDarkTheme}
-            audioActive={audioActive}
-            compact
-            onUpdateVent={onUpdateVent}
-            onTriggerManeuver={onTriggerManeuver}
-            onPauseAudio={onPauseVentAudio}
-          />
-        </div>
+        {showVentPane && (
+          <div className="min-h-0 xl:col-span-6">
+            <DragerVentView
+              state={state}
+              tel={ventTelemetry}
+              activeManeuver={activeManeuver}
+              maneuverRemainingSec={maneuverRemainingSec}
+              ventAudioPausedSec={ventAudioPausedSec}
+              isDarkTheme={isDarkTheme}
+              audioActive={audioActive}
+              compact
+              onUpdateVent={onUpdateVent}
+              onTriggerManeuver={onTriggerManeuver}
+              onPauseAudio={onPauseVentAudio}
+            />
+          </div>
+        )}
       </div>
 
       {/* BOTTOM LIVE CAUSE → EFFECT → BEDSIDE ACTION REASONING BAR */}
@@ -232,7 +263,7 @@ export const DualCardiopulmView: React.FC<DualCardiopulmViewProps> = ({
       >
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <Activity className="h-4 w-4 shrink-0 text-[#0B88C3]" />
+            <Activity className="h-4 w-4 shrink-0 text-[var(--alnas-cyan-strong)]" />
             <span className="text-[13px] font-extrabold text-[var(--vp-text)]">{reasoning.title}</span>
             <span className="rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2 py-0.5 text-[11.5px] font-bold text-[var(--vp-muted)]">
               {reasoning.subtitle}
@@ -241,15 +272,15 @@ export const DualCardiopulmView: React.FC<DualCardiopulmViewProps> = ({
 
           <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-[var(--vp-text)]">
             <span>
-              <strong className="text-[#0B6A9B]">Cause:</strong> {reasoning.causeText}
+              <strong className="text-[var(--alnas-cyan-strong)]">Cause:</strong> {reasoning.causeText}
             </span>
-            <ArrowRight className="hidden h-3.5 w-3.5 shrink-0 text-[#E97600] sm:inline" />
+            <ArrowRight className="hidden h-3.5 w-3.5 shrink-0 text-[var(--alnas-warm)] sm:inline" aria-hidden="true" />
             <span>
-              <strong className="text-[#B91224]">Effect:</strong> {reasoning.effectText}
+              <strong className="text-[var(--vp-abp)]">Effect:</strong> {reasoning.effectText}
             </span>
-            <ArrowRight className="hidden h-3.5 w-3.5 shrink-0 text-[#157A37] sm:inline" />
+            <ArrowRight className="hidden h-3.5 w-3.5 shrink-0 text-[var(--alnas-emerald)] sm:inline" aria-hidden="true" />
             <span>
-              <strong className="text-[#157A37]">Action:</strong> {reasoning.actionText}
+              <strong className="text-[var(--alnas-emerald)]">Action:</strong> {reasoning.actionText}
             </span>
           </div>
         </div>

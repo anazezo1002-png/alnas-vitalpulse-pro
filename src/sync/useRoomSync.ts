@@ -1,12 +1,15 @@
 /**
  * Ultra-Fast Hybrid Real-Time Dual-Device Sync Hook (~2.5 KB zero-dependency Cloud WSS + LAN WS):
- * 1. On localhost / private LAN IPs: probes `/api/network-info` and uses local LAN WebSocket (`/ws`) — 100% offline capable.
- * 2. On public cloud domains (GitHub Pages, etc.): skips local probe immediately (0 ms delay) and connects directly
- *    to Cloud MQTT-over-WSS (HiveMQ primary ~1s, EMQX failover) via TinyMqttWsClient.
- * 3. Same-origin BroadcastChannel fallback for zero-latency multi-tab testing.
+ * 1. On private LAN / self-hosted domains: probes `/api/network-info` and uses local LAN WebSocket (`/ws`).
+ * 2. On known static cloud hosts (GitHub Pages, Netlify, Vercel, Cloudflare Pages): skips local probe (0 ms delay)
+ *    and connects directly to Cloud MQTT-over-WSS (HiveMQ primary, EMQX failover) via TinyMqttWsClient.
+ * 3. Eliminates O(N²) join storms via targeted jittered hydration + strict normalizePatientState validation.
+ * 4. Same-origin BroadcastChannel fallback for zero-latency multi-tab testing.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PatientState, RoomRoster, ViewMode } from '../types/monitor';
+import { normalizePatientState } from '../engine/normalizeState';
+import { secureRandomCode } from '../engine/clinicalHelpers';
 import { TinyMqttWsClient } from './tinyMqttWs';
 
 export interface NetworkInfo {
@@ -15,66 +18,52 @@ export interface NetworkInfo {
   interfaces: { name: string; address: string }[];
 }
 
+export interface RemoteStateMeta {
+  senderId: string;
+  isHydration?: boolean;
+}
+
 export type SyncStatus = 'connecting' | 'connected' | 'local-only' | 'disconnected';
 export type SyncTransport = 'lan-ws' | 'cloud-wss' | 'local-tab';
 
 interface UseRoomSyncOptions {
   roomCode: string;
   role: ViewMode;
+  writeKey?: string | null;
   getCurrentState?: () => PatientState;
-  onRemoteState: (state: PatientState, transitionSec: number, reason: string) => void;
+  onRemoteState: (state: PatientState, transitionSec: number, reason: string, meta?: RemoteStateMeta) => void;
   onRemoteAction: (action: string, payload: unknown) => void;
 }
 
-// HiveMQ Europe cluster is fastest (~1s) and most reliable; EMQX serves as automatic failover.
 const CLOUD_WSS_BROKERS = [
   'wss://broker.hivemq.com:8884/mqtt',
   'wss://broker.emqx.io:8084/mqtt',
 ] as const;
 
-const ALLOWED_OVERLAYS = new Set(['none', '12lead', 'ventilator', 'labs']);
 const ALLOWED_ROLES = new Set<ViewMode>(['studio', 'monitor', 'ventilator', 'dual_icu', 'controller']);
 const ROOM_TOPIC_PREFIX = 'alnas-vp-v1/room';
 
-function isPrivateNetworkHost(): boolean {
-  if (typeof window === 'undefined') return true;
-  const h = window.location.hostname;
+function isKnownStaticCloudHost(): boolean {
+  if (typeof window === 'undefined') return false;
+  const h = window.location.hostname.toLowerCase();
   return (
-    h === 'localhost' ||
-    h === '127.0.0.1' ||
-    /^192\.168\./.test(h) ||
-    /^10\./.test(h) ||
-    /^172\.(1[6-9]|2\d|3[01])\./.test(h)
+    h.endsWith('.github.io') ||
+    h.endsWith('.netlify.app') ||
+    h.endsWith('.vercel.app') ||
+    h.endsWith('.pages.dev') ||
+    h.endsWith('.surge.sh')
   );
 }
 
 export function generateRoomCode(): string {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let out = '';
-  for (let i = 0; i < 4; i++) {
-    out += chars[Math.floor(Math.random() * chars.length)];
-  }
-  return out;
+  return secureRandomCode(4);
 }
 
-/** Validate incoming remote PatientState at the trust boundary before applying to local UI. */
-function isSafeRemoteState(candidate: unknown): candidate is PatientState {
-  if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return false;
-  const s = candidate as Record<string, unknown>;
-  if (typeof s.rhythm !== 'string' || s.rhythm.length === 0 || s.rhythm.length > 40) return false;
-  if (typeof s.hr !== 'number' || !Number.isFinite(s.hr) || s.hr < 0 || s.hr > 500) return false;
-  if (typeof s.sbp !== 'number' || !Number.isFinite(s.sbp) || typeof s.dbp !== 'number' || !Number.isFinite(s.dbp)) {
-    return false;
-  }
-  if (!s.sensors || typeof s.sensors !== 'object') return false;
-  if (!s.morphology || typeof s.morphology !== 'object') return false;
-  if (s.remoteOverlay !== undefined && (typeof s.remoteOverlay !== 'string' || !ALLOWED_OVERLAYS.has(s.remoteOverlay))) {
-    return false;
-  }
-  if (s.remoteCue !== undefined && (typeof s.remoteCue !== 'string' || s.remoteCue.length > 200)) {
-    return false;
-  }
-  return true;
+function getHydrationDelayMs(role: ViewMode): number {
+  const jitter = Math.floor(Math.random() * 80);
+  if (role === 'controller') return 30 + jitter;
+  if (role === 'studio' || role === 'dual_icu' || role === 'ventilator') return 160 + jitter;
+  return 340 + jitter; // Monitor answers as resilient fallback if no controller/studio is present
 }
 
 function makeRoster(
@@ -113,13 +102,14 @@ function makeRoster(
 export function useRoomSync({
   roomCode,
   role,
+  writeKey = null,
   getCurrentState,
   onRemoteState,
   onRemoteAction,
 }: UseRoomSyncOptions) {
-  const isPrivate = isPrivateNetworkHost();
+  const skipLocalProbe = isKnownStaticCloudHost();
   const [status, setStatus] = useState<SyncStatus>('connecting');
-  const [transport, setTransport] = useState<SyncTransport>(isPrivate ? 'local-tab' : 'cloud-wss');
+  const [transport, setTransport] = useState<SyncTransport>(skipLocalProbe ? 'cloud-wss' : 'local-tab');
   const [roster, setRoster] = useState<RoomRoster>({
     roomCode,
     total: 1,
@@ -130,15 +120,16 @@ export function useRoomSync({
     dualIcus: role === 'dual_icu' ? 1 : 0,
   });
   const [networkInfo, setNetworkInfo] = useState<NetworkInfo | null>(null);
-  // Skip slow /api/network-info probe completely on public cloud hosts (0 ms startup delay!)
-  const [backendChecked, setBackendChecked] = useState(!isPrivate);
+  const [backendChecked, setBackendChecked] = useState(skipLocalProbe);
   const [hasLanBackend, setHasLanBackend] = useState(false);
 
-  const clientIdRef = useRef(`vp_${Math.random().toString(36).slice(2, 10)}`);
+  const clientIdRef = useRef(`vp_${secureRandomCode(8, 'abcdefghijklmnopqrstuvwxyz0123456789')}`);
   const wsRef = useRef<WebSocket | null>(null);
   const mqttRef = useRef<TinyMqttWsClient | null>(null);
   const bcRef = useRef<BroadcastChannel | null>(null);
   const peersRef = useRef<Map<string, { role: ViewMode; lastSeen: number }>>(new Map());
+  const pendingHydrationRepliesRef = useRef<Map<string, number>>(new Map());
+  const receivedInitialSyncRef = useRef(false);
 
   const onRemoteStateRef = useRef(onRemoteState);
   const onRemoteActionRef = useRef(onRemoteAction);
@@ -147,9 +138,9 @@ export function useRoomSync({
   onRemoteActionRef.current = onRemoteAction;
   getCurrentStateRef.current = getCurrentState;
 
-  // 1. Only probe /api/network-info on localhost / private LAN IPs
+  // 1. Probe /api/network-info on private LAN & self-hosted deployments (skipped on static cloud hosts)
   useEffect(() => {
-    if (!isPrivate) return;
+    if (skipLocalProbe) return;
     let active = true;
     const ctrl = new AbortController();
     const timer = window.setTimeout(() => ctrl.abort(), 1200);
@@ -185,9 +176,9 @@ export function useRoomSync({
       ctrl.abort();
       window.clearTimeout(timer);
     };
-  }, [isPrivate]);
+  }, [skipLocalProbe]);
 
-  // 2. Connect active transport immediately (BroadcastChannel + LAN /ws OR Cloud TinyMqttWsClient)
+  // 2. Connect active transport (BroadcastChannel + LAN /ws OR Cloud TinyMqttWsClient)
   useEffect(() => {
     if (!backendChecked) return;
 
@@ -197,17 +188,42 @@ export function useRoomSync({
     let presenceTimer: number | null = null;
     const clientId = clientIdRef.current;
     peersRef.current.clear();
+    receivedInitialSyncRef.current = false;
+    for (const timerId of pendingHydrationRepliesRef.current.values()) {
+      window.clearTimeout(timerId);
+    }
+    pendingHydrationRepliesRef.current.clear();
     setRoster(makeRoster(roomCode, role, peersRef.current));
+
+    const acceptRemoteState = (
+      candidate: unknown,
+      transitionSec: number,
+      reason: string,
+      senderId: string,
+      isHydration = false
+    ) => {
+      const normalized = normalizePatientState(candidate, getCurrentStateRef.current?.());
+      if (!normalized) return;
+      receivedInitialSyncRef.current = true;
+      onRemoteStateRef.current(normalized, transitionSec, reason, { senderId, isHydration });
+    };
 
     if (typeof BroadcastChannel !== 'undefined') {
       const bc = new BroadcastChannel(`vitalpulse-room-${roomCode}`);
       bc.onmessage = (ev) => {
         const msg = ev.data;
         if (!msg || msg.senderId === clientId) return;
-        if (msg.type === 'state_update' && isSafeRemoteState(msg.state)) {
-          onRemoteStateRef.current(msg.state, Number(msg.transitionSec) || 0, String(msg.reason || ''));
+        if (msg.targetClientId && msg.targetClientId !== clientId) return;
+        if (msg.type === 'state_update') {
+          acceptRemoteState(
+            msg.state,
+            Number(msg.transitionSec) || 0,
+            String(msg.reason || ''),
+            String(msg.senderId || 'bc'),
+            Boolean(msg.isHydration)
+          );
         } else if (msg.type === 'action_event' && typeof msg.action === 'string') {
-          onRemoteActionRef.current(msg.action, msg.payload);
+          onRemoteActionRef.current(msg.action.slice(0, 40), msg.payload);
         }
       };
       bcRef.current = bc;
@@ -296,28 +312,48 @@ export function useRoomSync({
                   JSON.stringify({ type: 'presence', senderId: clientId, role, needState: false, ts: Date.now() })
                 );
               }
-              if (
-                msg.needState &&
-                (role === 'controller' || role === 'studio' || role === 'ventilator' || role === 'dual_icu') &&
-                getCurrentStateRef.current
-              ) {
-                client.publish(
-                  stateTopic,
-                  JSON.stringify({
-                    type: 'state_update',
-                    senderId: clientId,
-                    role,
-                    state: getCurrentStateRef.current(),
-                    transitionSec: 0,
-                    reason: 'Synced from active room',
-                  })
-                );
+              if (msg.needState && getCurrentStateRef.current) {
+                // Role-prioritized jittered hydration prevents O(N²) join storms while keeping Monitor as fallback
+                const existingTimer = pendingHydrationRepliesRef.current.get(senderId);
+                if (existingTimer !== undefined) window.clearTimeout(existingTimer);
+                const delayMs = getHydrationDelayMs(role);
+                const tid = window.setTimeout(() => {
+                  pendingHydrationRepliesRef.current.delete(senderId);
+                  if (disposed || !client.connected || !getCurrentStateRef.current) return;
+                  client.publish(
+                    stateTopic,
+                    JSON.stringify({
+                      type: 'state_update',
+                      senderId: clientId,
+                      targetClientId: senderId,
+                      isHydration: true,
+                      role,
+                      state: getCurrentStateRef.current(),
+                      transitionSec: 0,
+                      reason: 'Synced from active room',
+                    })
+                  );
+                }, delayMs);
+                pendingHydrationRepliesRef.current.set(senderId, tid);
               }
             }
             return;
           }
 
-          if (topic === stateTopic && msg.type === 'state_update' && isSafeRemoteState(msg.state)) {
+          if (topic === stateTopic && msg.type === 'state_update') {
+            const targetClientId = typeof msg.targetClientId === 'string' ? msg.targetClientId : '';
+            if (targetClientId) {
+              // Another peer already hydrated targetClientId — cancel our queued reply!
+              const pending = pendingHydrationRepliesRef.current.get(targetClientId);
+              if (pending !== undefined) {
+                window.clearTimeout(pending);
+                pendingHydrationRepliesRef.current.delete(targetClientId);
+              }
+              // Ignore targeted hydrations meant for a different client, or duplicate hydrations once synced
+              if (targetClientId !== clientId || receivedInitialSyncRef.current) {
+                return;
+              }
+            }
             if (senderId) {
               peersRef.current.set(senderId, { role: senderRole, lastSeen: Date.now() });
               setRoster(makeRoster(roomCode, role, peersRef.current));
@@ -327,7 +363,7 @@ export function useRoomSync({
                 ? Math.max(0, Math.min(120, msg.transitionSec))
                 : 0;
             const reason = typeof msg.reason === 'string' ? msg.reason.slice(0, 140) : '';
-            onRemoteStateRef.current(msg.state, tSec, reason);
+            acceptRemoteState(msg.state, tSec, reason, senderId || 'cloud', Boolean(msg.isHydration));
             return;
           }
 
@@ -362,7 +398,7 @@ export function useRoomSync({
           if (disposed) return;
           setStatus('connected');
           setTransport('lan-ws');
-          ws.send(JSON.stringify({ type: 'join', roomCode, role }));
+          ws.send(JSON.stringify({ type: 'join', roomCode, role, ...(writeKey ? { writeKey } : {}) }));
           if (pingTimer !== null) window.clearInterval(pingTimer);
           pingTimer = window.setInterval(() => {
             if (ws.readyState === WebSocket.OPEN) {
@@ -376,15 +412,21 @@ export function useRoomSync({
             const msg = JSON.parse(String(ev.data));
             if (msg.type === 'joined') {
               if (msg.roster) setRoster(msg.roster);
-              if (isSafeRemoteState(msg.state)) {
-                onRemoteStateRef.current(msg.state, 0, 'Synced from active room');
+              if (msg.state) {
+                acceptRemoteState(msg.state, 0, 'Synced from active room', 'lan-broker', true);
               }
             } else if (msg.type === 'roster' && msg.roster) {
               setRoster(msg.roster);
-            } else if (msg.type === 'state_update' && isSafeRemoteState(msg.state)) {
-              onRemoteStateRef.current(msg.state, Number(msg.transitionSec) || 0, String(msg.reason || ''));
+            } else if (msg.type === 'state_update') {
+              acceptRemoteState(
+                msg.state,
+                Number(msg.transitionSec) || 0,
+                String(msg.reason || ''),
+                String(msg.senderId || 'lan-peer'),
+                false
+              );
             } else if (msg.type === 'action_event' && typeof msg.action === 'string') {
-              onRemoteActionRef.current(msg.action, msg.payload);
+              onRemoteActionRef.current(msg.action.slice(0, 40), msg.payload);
             }
           } catch {
             // Ignore malformed packets
@@ -421,6 +463,10 @@ export function useRoomSync({
       if (pingTimer !== null) window.clearInterval(pingTimer);
       if (presenceTimer !== null) window.clearInterval(presenceTimer);
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      for (const timerId of pendingHydrationRepliesRef.current.values()) {
+        window.clearTimeout(timerId);
+      }
+      pendingHydrationRepliesRef.current.clear();
       if (wsRef.current) {
         wsRef.current.close();
         wsRef.current = null;
@@ -440,7 +486,7 @@ export function useRoomSync({
         bcRef.current = null;
       }
     };
-  }, [backendChecked, hasLanBackend, roomCode, role]);
+  }, [backendChecked, hasLanBackend, roomCode, role, writeKey]);
 
   const broadcastState = useCallback(
     (state: PatientState, transitionSec = 0, reason = '') => {
@@ -455,8 +501,12 @@ export function useRoomSync({
       };
       let sentOverNetwork = false;
       if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-        wsRef.current.send(JSON.stringify(payload));
-        sentOverNetwork = true;
+        try {
+          wsRef.current.send(JSON.stringify(payload));
+          sentOverNetwork = true;
+        } catch {
+          // fallback below
+        }
       } else if (mqttRef.current && mqttRef.current.connected) {
         mqttRef.current.publish(`${ROOM_TOPIC_PREFIX}/${roomCode}/state`, JSON.stringify(payload));
         sentOverNetwork = true;
@@ -480,8 +530,12 @@ export function useRoomSync({
       };
       let sentOverNetwork = false;
       if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-        wsRef.current.send(JSON.stringify(packet));
-        sentOverNetwork = true;
+        try {
+          wsRef.current.send(JSON.stringify(packet));
+          sentOverNetwork = true;
+        } catch {
+          // fallback below
+        }
       } else if (mqttRef.current && mqttRef.current.connected) {
         mqttRef.current.publish(`${ROOM_TOPIC_PREFIX}/${roomCode}/action`, JSON.stringify(packet));
         sentOverNetwork = true;
@@ -504,18 +558,22 @@ export function useRoomSync({
       const portSuffix = port && port !== '80' && port !== '443' ? `:${port}` : '';
       const rawPath = window.location.pathname.replace(/\/index\.html$/i, '');
       const cleanPath = rawPath.endsWith('/') ? rawPath : `${rawPath}/`;
-      return `${window.location.protocol}//${host}${portSuffix}${cleanPath}?mode=${targetMode}&room=${roomCode}`;
+      const keyParam = writeKey && targetMode === 'controller' ? `&key=${encodeURIComponent(writeKey)}` : '';
+      return `${window.location.protocol}//${host}${portSuffix}${cleanPath}?mode=${targetMode}&room=${roomCode}${keyParam}`;
     },
-    [networkInfo, roomCode]
+    [networkInfo, roomCode, writeKey]
   );
 
-  return {
-    status,
-    transport,
-    roster,
-    networkInfo,
-    broadcastState,
-    broadcastAction,
-    buildPairUrl,
-  };
+  return useMemo(
+    () => ({
+      status,
+      transport,
+      roster,
+      networkInfo,
+      broadcastState,
+      broadcastAction,
+      buildPairUrl,
+    }),
+    [status, transport, roster, networkInfo, broadcastState, broadcastAction, buildPairUrl]
+  );
 }

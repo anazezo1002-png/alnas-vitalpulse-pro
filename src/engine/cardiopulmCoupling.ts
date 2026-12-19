@@ -6,6 +6,7 @@
  */
 import type { PatientProfileId, PatientState, VentilatorState } from '../types/monitor';
 import { PATIENT_PROFILES } from './patientProfiles';
+import { isPatientPulseless } from './clinicalHelpers';
 import { computeVentTelemetry, createDefaultVentState, type VentTelemetry } from './ventilator';
 
 export interface CoupledIcuCase {
@@ -463,45 +464,49 @@ export function computeCardiopulmPatch(
   const profile = state.profile || 'adult';
   const prof = PATIENT_PROFILES[profile];
   const tel = computeVentTelemetry(nextVent, profile, state.weightKg);
+  const inArrest =
+    isPatientPulseless(state) ||
+    state.rhythm === 'asystole' ||
+    state.rhythm === 'vfib_coarse' ||
+    state.rhythm === 'vfib_fine' ||
+    state.rhythm === 'pea';
+  const isSinusRhythm =
+    state.rhythm === 'nsr' || state.rhythm === 'sinus_tachy' || state.rhythm === 'sinus_brady';
 
-  // Acute emergency pathology overrides
+  // Acute emergency pathology overrides (never overwrite arrest rhythm/pulseless state!)
   if (nextVent.pathology === 'disconnect') {
     return {
-      spo2: 74,
       etco2: 0,
       rr: 0,
       capnoVariant: 'apnea',
-      hr: profile === 'infant' ? 72 : 52,
-      rhythm: 'sinus_brady',
+      ...(inArrest
+        ? {}
+        : {
+            spo2: 74,
+            ...(isSinusRhythm ? { hr: profile === 'infant' ? 72 : 52, rhythm: 'sinus_brady' as const } : {}),
+          }),
       labs: { ...state.labs, pao2: 44, paco2: 68, ph: 7.21 },
     };
   }
 
   if (nextVent.pathology === 'pneumothorax') {
     return {
-      sbp: profile === 'infant' ? 52 : 72,
-      dbp: profile === 'infant' ? 30 : 44,
-      cvp: 19,
-      spo2: 84,
       etco2: 24,
-      hr: profile === 'infant' ? 178 : 142,
-      rhythm: 'sinus_tachy',
-      abpVariant: 'poor',
       capnoVariant: 'cpr_low',
       lungSound: 'absent_right',
+      ...(inArrest
+        ? {}
+        : {
+            sbp: profile === 'infant' ? 52 : 72,
+            dbp: profile === 'infant' ? 30 : 44,
+            cvp: 19,
+            spo2: 84,
+            abpVariant: 'poor' as const,
+            ...(isSinusRhythm ? { hr: profile === 'infant' ? 178 : 142, rhythm: 'sinus_tachy' as const } : {}),
+          }),
       labs: { ...state.labs, pao2: 56, lactate: 4.2 },
     };
   }
-
-  // Steady-state hemodynamic preload offset from PEEP + Auto-PEEP (amplified in Fontan PICU!)
-  const excessPeep = Math.max(0, tel.peepTotal - 5);
-  const peepGain = nextVent.pathology === 'postop_fontan_picu' ? 4.4 : 2.1;
-  const sbpDrop = Math.round(excessPeep * peepGain);
-  const dbpDrop = Math.round(excessPeep * (peepGain * 0.62));
-  const targetSbp = clamp(prof.defaultSbp - sbpDrop, profile === 'infant' ? 48 : 68, prof.sbpMax);
-  const targetDbp = clamp(prof.defaultDbp - dbpDrop, profile === 'infant' ? 28 : 40, targetSbp - 16);
-  const targetCvp = clamp(Math.round(7 + excessPeep * 0.95), 4, 24);
-  const targetHr = clamp(Math.round(prof.defaultHr + sbpDrop * 0.65), prof.hrLimits[0], prof.hrExtremeLimits[1]);
 
   // Oxygenation model from FiO2 + PEEP recruitment − ARDS/Fontan shunt penalty
   const shuntPenalty =
@@ -516,23 +521,27 @@ export function computeCardiopulmPatch(
   const peepRecruit = nextVent.pathology === 'ards' ? Math.min(8, (nextVent.peep - 5) * 0.9) : 0;
   const targetSpo2 = clamp(Math.round(92 + fio2Boost + peepRecruit - shuntPenalty), 68, 100);
 
-  // Alveolar ventilation model: EtCO2 scales inversely with Minute Ventilation (MVe)
+  // Alveolar ventilation model: EtCO2 scales inversely with Minute Ventilation (or HFO DCO2 = f * Vt^2!)
   const refMVe = profile === 'infant' ? 1.15 : profile === 'pediatric' ? 2.8 : 6.7;
-  const effMVe = Math.max(refMVe * 0.35, tel.minuteVentL || refMVe);
-  const targetEtco2 = clamp(Math.round(38 * (refMVe / effMVe)), 18, 76);
+  let effVentRatio: number;
+  if (nextVent.mode === 'PC-HFO') {
+    const refVtPerKg = 2.0;
+    const refDco2 = 10 * refVtPerKg * refVtPerKg; // 10 Hz * (2 mL/kg)^2
+    const vtPerKg = tel.vteMl / Math.max(1, state.weightKg);
+    const actualDco2 = Math.max(4, nextVent.hfoFreqHz * vtPerKg * vtPerKg);
+    effVentRatio = actualDco2 / refDco2;
+  } else {
+    const effMVe = Math.max(refMVe * 0.35, tel.minuteVentL || refMVe);
+    effVentRatio = effMVe / refMVe;
+  }
+  const targetEtco2 = clamp(Math.round(38 / Math.max(0.35, effVentRatio)), 18, 76);
   const targetPaco2 = clamp(targetEtco2 + (nextVent.pathology === 'ards' ? 8 : 3), 20, 86);
   const targetPh = Number(clamp(7.4 - (targetPaco2 - 40) * 0.008, 7.05, 7.62).toFixed(2));
   const targetPao2 = clamp(Math.round(targetSpo2 >= 98 ? 96 + (nextVent.fio2 - 30) * 1.4 : 42 + (targetSpo2 - 70) * 1.8), 40, 380);
 
-  return {
-    sbp: targetSbp,
-    dbp: targetDbp,
-    cvp: targetCvp,
-    hr: targetHr,
-    spo2: targetSpo2,
+  const gasPatch: Partial<PatientState> = {
     etco2: targetEtco2,
     rr: tel.rrTotal > 65 ? prof.defaultRr : tel.rrTotal,
-    abpVariant: targetSbp < prof.sbpMin ? 'poor' : 'normal',
     capnoVariant:
       nextVent.pathology === 'bronchospasm' || nextVent.pathology === 'auto_peep'
         ? 'bronchospasm'
@@ -553,6 +562,43 @@ export function computeCardiopulmPatch(
       paco2: targetPaco2,
       pao2: targetPao2,
     },
+  };
+
+  // In cardiac arrest, never overwrite hemodynamic/rhythm arrest values!
+  if (inArrest) {
+    return gasPatch;
+  }
+
+  // Steady-state hemodynamic preload offset from PEEP + Auto-PEEP (amplified in Fontan PICU!)
+  const excessPeep = Math.max(0, tel.peepTotal - 5);
+  const peepGain = nextVent.pathology === 'postop_fontan_picu' ? 4.4 : 2.1;
+  const sbpDrop = Math.round(excessPeep * peepGain);
+  const dbpDrop = Math.round(excessPeep * (peepGain * 0.62));
+  // Preserve pre-existing non-ventilator shock (e.g. Septic Shock + AFib) when lungs/PEEP are normal
+  const preserveNonVentShock =
+    state.sbp < prof.sbpMin &&
+    state.vent.pathology === 'normal' &&
+    nextVent.pathology === 'normal' &&
+    excessPeep <= 2 &&
+    nextVent.peep === state.vent.peep;
+
+  const targetSbp = preserveNonVentShock
+    ? state.sbp
+    : clamp(prof.defaultSbp - sbpDrop, profile === 'infant' ? 48 : 68, prof.sbpMax);
+  const targetDbp = preserveNonVentShock
+    ? state.dbp
+    : clamp(prof.defaultDbp - dbpDrop, profile === 'infant' ? 28 : 40, targetSbp - 16);
+  const targetCvp = preserveNonVentShock ? state.cvp : clamp(Math.round(7 + excessPeep * 0.95), 4, 24);
+  const targetHr = clamp(Math.round(prof.defaultHr + sbpDrop * 0.65), prof.hrLimits[0], prof.hrExtremeLimits[1]);
+
+  return {
+    ...gasPatch,
+    sbp: targetSbp,
+    dbp: targetDbp,
+    cvp: targetCvp,
+    ...(isSinusRhythm ? { hr: targetHr } : {}),
+    spo2: targetSpo2,
+    abpVariant: targetSbp < prof.sbpMin ? 'poor' : 'normal',
   };
 }
 

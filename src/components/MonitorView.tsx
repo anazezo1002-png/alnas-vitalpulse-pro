@@ -1,14 +1,34 @@
 /**
  * Al Nas VitalPulse Pro — Bedside ICU/PICU Telemetry Monitor View (English-Only · Day & Night Adaptive).
- * Oscilloscope waveform glass stays surgical dark (.vp-oscilloscope) in both themes,
- * while numeric readouts, telemetry bar, trends, and Defib dock adapt cleanly to Morning Day or Night ICU mode.
+ * Uses imperative DOM ref for beat heart pulse (0 React re-renders per beat), shared TCP/pulseless helpers,
+ * disarmable Defibrillator & Pacemaker Magnet dock, and clean human clinical labels.
  */
-import React, { useCallback, useState } from 'react';
-import { Activity, AlertTriangle, Bell, BellOff, CheckCircle2, ChevronDown, ChevronUp, Heart, HeartOff, MessageSquare, TrendingUp, X, Zap } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Activity,
+  AlertTriangle,
+  Bell,
+  BellOff,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Heart,
+  HeartOff,
+  MessageSquare,
+  TrendingUp,
+  X,
+  Zap,
+} from 'lucide-react';
 import type { EcgDisplayMode, PatientState, VitalTrendPoint } from '../types/monitor';
 import { computeMap, RHYTHM_MAP } from '../engine/rhythms';
 import { PATIENT_PROFILES } from '../engine/patientProfiles';
 import type { ActiveAlarm } from '../engine/transitionEngine';
+import {
+  ARTIFACT_LABELS,
+  getEffectiveHr,
+  isPatientPulseless,
+  isTcpCapturing,
+} from '../engine/clinicalHelpers';
 import { WaveformCanvas } from './WaveformCanvas';
 import { DefibPanel } from './DefibPanel';
 import { VitalTrendsStrip } from './VitalTrendsStrip';
@@ -25,11 +45,15 @@ interface MonitorViewProps {
   onBeatPulse?: () => void;
   onToggleMuteAlarms: () => void;
   qrsBeepMuted?: boolean;
+  autoMuteQrsDuringCpr?: boolean;
   onToggleQrsBeep?: () => void;
   onUpdateDefib: (patch: Partial<PatientState['defib']>, logMsg?: string) => void;
   onCharge: () => void;
+  onDisarm?: () => void;
   onDeliverShock: () => void;
+  onApplyMagnet?: () => void;
   onToggleCpr: () => void;
+  cprStartedAt?: number | null;
   onNibpMeasure: () => void;
   onChangeDisplayMode: (mode: EcgDisplayMode) => void;
   onDismissCue: () => void;
@@ -48,55 +72,100 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
   onBeatPulse,
   onToggleMuteAlarms,
   qrsBeepMuted = false,
+  autoMuteQrsDuringCpr = true,
   onToggleQrsBeep,
   onUpdateDefib,
   onCharge,
+  onDisarm,
   onDeliverShock,
+  onApplyMagnet,
   onToggleCpr,
+  cprStartedAt = null,
   onNibpMeasure,
   onChangeDisplayMode,
   onDismissCue,
   transitionCountdownSec,
   compact = false,
 }) => {
-  const [heartPulse, setHeartPulse] = useState(false);
   const [nibpCycling, setNibpCycling] = useState(false);
   const [showCompactDefib, setShowCompactDefib] = useState(false);
 
+  const heartIconRef = useRef<SVGSVGElement | null>(null);
+  const pulseTimerRef = useRef<number | null>(null);
+  const lastPulseTsRef = useRef(0);
+  const nibpTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (pulseTimerRef.current !== null) window.clearTimeout(pulseTimerRef.current);
+      if (nibpTimerRef.current !== null) window.clearTimeout(nibpTimerRef.current);
+    };
+  }, []);
+
+  // Zero-re-render imperative beat pulse animation (respects prefers-reduced-motion & caps >150 BPM)
   const handleBeatPulse = useCallback(() => {
-    setHeartPulse(true);
     onBeatPulse?.();
-    window.setTimeout(() => setHeartPulse(false), 110);
+    const now = performance.now();
+    if (now - lastPulseTsRef.current < 260) return;
+    lastPulseTsRef.current = now;
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return;
+    }
+    const el = heartIconRef.current;
+    if (!el) return;
+    el.style.transform = 'scale(1.25)';
+    el.style.opacity = '1';
+    el.style.fill = 'var(--vp-ecg)';
+    if (pulseTimerRef.current !== null) window.clearTimeout(pulseTimerRef.current);
+    pulseTimerRef.current = window.setTimeout(() => {
+      if (!heartIconRef.current) return;
+      heartIconRef.current.style.transform = 'scale(1)';
+      heartIconRef.current.style.opacity = '0.5';
+      heartIconRef.current.style.fill = 'none';
+    }, 110);
   }, [onBeatPulse]);
 
   const triggerNibp = () => {
     setNibpCycling(true);
     clinicalAudio.playNibpCycle();
     onNibpMeasure();
-    window.setTimeout(() => setNibpCycling(false), 1600);
+    if (nibpTimerRef.current !== null) window.clearTimeout(nibpTimerRef.current);
+    nibpTimerRef.current = window.setTimeout(() => setNibpCycling(false), 1600);
   };
 
   const topAlarm = alarms[0] || null;
   const rhythmInfo = RHYTHM_MAP[state.rhythm];
   const prof = PATIENT_PROFILES[state.profile || 'adult'];
-  const mapVal = computeMap(state.sbp, state.dbp);
-
-  const isPulseless =
-    state.pulseless ||
-    state.abpVariant === 'pulseless' ||
-    state.rhythm === 'asystole' ||
-    state.rhythm === 'vfib_coarse' ||
-    state.rhythm === 'vfib_fine' ||
-    state.rhythm === 'pea';
+  const tcpCapturing = isTcpCapturing(state);
+  const isPulseless = isPatientPulseless(state);
+  const effSbp = tcpCapturing && state.rhythm === 'asystole' && state.sbp <= 5 ? 92 : state.sbp;
+  const effDbp = tcpCapturing && state.rhythm === 'asystole' && state.sbp <= 5 ? 58 : state.dbp;
+  const mapVal = computeMap(effSbp, effDbp);
 
   const displayedHr =
     !state.sensors.ecg || state.morphology.artifact === 'lead_off'
       ? '—'
-      : state.defib.pacerActive && state.defib.pacerMa >= state.defib.pacerThresholdMa
-      ? Math.max(state.hr, state.defib.pacerRate)
-      : state.rhythm === 'asystole' || state.rhythm === 'vfib_coarse' || state.rhythm === 'vfib_fine'
+      : String(getEffectiveHr(state));
+
+  const hrMutedByCpr = !qrsBeepMuted && state.cprActive && autoMuteQrsDuringCpr;
+  const etco2Displayed =
+    !state.sensors.etco2
+      ? '—'
+      : state.capnoVariant === 'apnea' || (!state.cprActive && state.rr === 0)
       ? '0'
-      : Math.round(state.hr);
+      : Math.round(state.etco2);
+  const respDisplayed =
+    !state.sensors.resp
+      ? '—'
+      : state.capnoVariant === 'apnea'
+      ? '0'
+      : state.cprActive && state.rr === 0
+      ? '10'
+      : Math.round(state.rr);
 
   return (
     <section
@@ -126,12 +195,12 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
           )}
           {transitionCountdownSec > 0 && (
             <span className="vp-num shrink-0 rounded bg-[var(--vp-active-bg)] px-2 py-0.5 text-[12px] font-bold text-[var(--alnas-cyan-strong)]">
-              {compact ? `${transitionCountdownSec}s` : `${transitionCountdownSec}s`}
+              {transitionCountdownSec}s
             </span>
           )}
         </div>
 
-        {/* Live Accessible IEC Alarm Banner (Icon + Text — never collapses on long rhythm titles!) */}
+        {/* Live Accessible IEC Alarm Banner */}
         <div className="flex min-w-0 flex-1 items-center justify-center px-1" aria-live="assertive" aria-atomic="true">
           {topAlarm ? (
             <div
@@ -154,7 +223,7 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
           )}
         </div>
 
-        {/* Monitor Local Controls: Multi-Lead Switcher + Trends + Alarm Silence */}
+        {/* Monitor Local Controls: Multi-Lead Switcher + Trends + HR Mute + Alarm Silence */}
         <div className="flex items-center gap-1.5">
           <div
             className="flex items-center rounded-md border border-[var(--vp-border)] bg-[var(--vp-surface)] p-0.5"
@@ -202,7 +271,7 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
                 : 'border-[var(--vp-border)] bg-[var(--vp-surface)] text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
             }`}
           >
-            <TrendingUp className="h-4 w-4" />
+            <TrendingUp className="h-4 w-4" aria-hidden="true" />
             {!compact && <span className="hidden sm:inline">Trends</span>}
           </button>
 
@@ -210,17 +279,37 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
             <button
               type="button"
               onClick={onToggleQrsBeep}
-              aria-label={qrsBeepMuted ? 'Unmute HR pulse beep' : 'Mute HR pulse beep'}
-              aria-pressed={qrsBeepMuted}
-              title={qrsBeepMuted ? 'HR Pulse Beep Muted (click to enable)' : 'Mute HR Pulse Beep independently'}
-              className={`flex min-h-[34px] min-w-[36px] cursor-pointer items-center justify-center gap-1 rounded-md border px-2 text-[12px] font-bold transition ${
+              aria-label={
                 qrsBeepMuted
+                  ? 'Unmute HR pulse beep'
+                  : hrMutedByCpr
+                  ? 'HR pulse beep auto-muted during CPR'
+                  : 'Mute HR pulse beep'
+              }
+              aria-pressed={qrsBeepMuted || hrMutedByCpr}
+              title={
+                qrsBeepMuted
+                  ? 'HR Pulse Beep Muted (click to enable)'
+                  : hrMutedByCpr
+                  ? 'HR Beep auto-muted during active CPR metronome'
+                  : 'Mute HR Pulse Beep independently'
+              }
+              className={`flex min-h-[34px] min-w-[36px] cursor-pointer items-center justify-center gap-1 rounded-md border px-2 text-[12px] font-bold transition ${
+                qrsBeepMuted || hrMutedByCpr
                   ? 'border-[var(--alnas-warm)] bg-[var(--vp-warn-bg)] text-[var(--alnas-warm)]'
                   : 'border-[var(--vp-border)] bg-[var(--vp-surface)] text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
               }`}
             >
-              {qrsBeepMuted ? <HeartOff className="h-4 w-4" /> : <Heart className="h-4 w-4" />}
-              {!compact && <span className="hidden xl:inline">{qrsBeepMuted ? 'HR Off' : 'HR'}</span>}
+              {qrsBeepMuted || hrMutedByCpr ? (
+                <HeartOff className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Heart className="h-4 w-4" aria-hidden="true" />
+              )}
+              {!compact && (
+                <span className="hidden xl:inline">
+                  {qrsBeepMuted ? 'HR Off' : hrMutedByCpr ? 'HR (CPR)' : 'HR'}
+                </span>
+              )}
             </button>
           )}
 
@@ -229,26 +318,30 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
             onClick={onToggleMuteAlarms}
             aria-label={state.alarmsMuted ? 'Unmute clinical alarms' : 'Silence clinical alarms'}
             aria-pressed={state.alarmsMuted}
-            title={state.alarmsMuted ? 'Cardiac Alarms Muted' : 'Silence Cardiac Alarms'}
+            title={state.alarmsMuted ? 'Cardiac Alarms Muted (M)' : 'Silence Cardiac Alarms (M)'}
             className={`flex min-h-[34px] min-w-[36px] cursor-pointer items-center justify-center rounded-md border px-2 text-[13px] font-semibold transition ${
               state.alarmsMuted
                 ? 'border-[var(--alnas-warm)] bg-[var(--vp-warn-bg)] text-[var(--alnas-warm)]'
                 : 'border-[var(--vp-border)] bg-[var(--vp-surface)] text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
             }`}
           >
-            {state.alarmsMuted ? <BellOff className="h-4 w-4" /> : <Bell className="h-4 w-4" />}
+            {state.alarmsMuted ? (
+              <BellOff className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <Bell className="h-4 w-4" aria-hidden="true" />
+            )}
           </button>
         </div>
       </div>
 
-      {/* OPTIONAL INSTRUCTOR CLINICAL CUE BANNER (PUSHED REMOTELY) */}
+      {/* OPTIONAL INSTRUCTOR CLINICAL CUE BANNER */}
       {state.remoteCue && (
         <div
           role="status"
           className="flex items-center justify-between gap-2 border-b border-[var(--alnas-cyan)]/40 bg-[var(--vp-active-bg)] px-3.5 py-2 text-[13px] font-bold text-[var(--vp-text)]"
         >
           <div className="flex min-w-0 items-center gap-2">
-            <MessageSquare className="h-4 w-4 shrink-0 text-[var(--alnas-cyan-strong)]" />
+            <MessageSquare className="h-4 w-4 shrink-0 text-[var(--alnas-cyan-strong)]" aria-hidden="true" />
             <span className="truncate">{state.remoteCue}</span>
           </div>
           <button
@@ -257,7 +350,7 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
             aria-label="Dismiss clinical cue"
             className="shrink-0 cursor-pointer rounded p-1 text-[var(--vp-muted)] hover:text-[var(--vp-text)]"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
       )}
@@ -278,8 +371,8 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
         </div>
 
         {/* Right: Clean Hairline-Divided Vital Parameter Stack */}
-        <div className="grid grid-cols-2 divide-y divide-[var(--vp-monitor-border)] bg-[var(--vp-monitor-panel)] sm:grid-cols-4 lg:col-span-4 lg:grid-cols-1 lg:overflow-y-auto xl:col-span-3">
-          {/* HR (Dominant Primary Telemetry Readout) */}
+        <div className="grid grid-cols-2 divide-y divide-[var(--vp-monitor-border)] bg-[var(--vp-monitor-panel)] sm:grid-cols-4 sm:divide-y-0 lg:col-span-4 lg:grid-cols-1 lg:divide-y lg:overflow-y-auto xl:col-span-3">
+          {/* HR */}
           <div className="flex flex-col justify-between border-r border-[var(--vp-monitor-border)] px-3.5 py-2.5 lg:border-r-0">
             <div className="flex items-center justify-between text-[13px] font-bold text-[var(--vp-ecg)]">
               <span>HR (bpm)</span>
@@ -291,9 +384,9 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
                   </span>
                 )}
                 <Heart
-                  className={`h-4 w-4 transition-transform duration-75 ${
-                    heartPulse ? 'scale-125 fill-[var(--vp-ecg)] text-[var(--vp-ecg)]' : 'opacity-45'
-                  }`}
+                  ref={heartIconRef}
+                  aria-hidden="true"
+                  className="h-4 w-4 opacity-50 transition-transform duration-75"
                 />
               </span>
             </div>
@@ -311,7 +404,7 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
           </div>
 
           {/* SpO2 */}
-          <div className="flex flex-col justify-between border-r border-[var(--vp-monitor-border)] px-3.5 py-2.5 lg:border-r-0">
+          <div className="flex flex-col justify-between px-3.5 py-2.5 sm:border-r sm:border-[var(--vp-monitor-border)] lg:border-r-0">
             <div className="flex items-center justify-between text-[13px] font-bold text-[var(--vp-spo2)]">
               <span>SpO₂ (%)</span>
               <span className="vp-num text-[13px] text-[var(--vp-muted)]">
@@ -334,7 +427,7 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
               <button
                 type="button"
                 onClick={triggerNibp}
-                className="cursor-pointer rounded border border-[var(--vp-danger-border)] bg-[var(--vp-danger-bg)] px-2 py-0.5 text-[13px] font-bold text-[var(--vp-abp)] hover:opacity-85"
+                className="cursor-pointer rounded border border-[var(--vp-danger-border)] bg-[var(--vp-danger-bg)] px-2 py-0.5 text-[12.5px] font-bold text-[var(--vp-abp)] hover:opacity-85"
               >
                 {nibpCycling ? 'Cuff…' : 'NIBP Now'}
               </button>
@@ -344,7 +437,7 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
                 ? '—/—'
                 : isPulseless
                 ? '0/0'
-                : `${Math.round(state.sbp)}/${Math.round(state.dbp)}`}
+                : `${Math.round(effSbp)}/${Math.round(effDbp)}`}
             </div>
             <div className="flex items-center justify-between text-[13px] text-[var(--vp-muted)]">
               <span>MAP (mmHg)</span>
@@ -359,44 +452,50 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
             <div>
               <div className="text-[13px] font-bold text-[var(--vp-etco2)]">EtCO₂</div>
               <div className="vp-num text-2xl leading-tight font-bold text-[var(--vp-etco2)]">
-                {!state.sensors.etco2 ? '—' : state.capnoVariant === 'apnea' ? '0' : Math.round(state.etco2)}
+                {etco2Displayed}
               </div>
-              <div className="text-[13px] text-[var(--vp-muted)]">mmHg</div>
+              <div className="text-[12px] text-[var(--vp-muted)]">mmHg</div>
             </div>
             <div>
               <div className="text-[13px] font-bold text-[var(--vp-resp)]">RESP</div>
               <div className="vp-num text-2xl leading-tight font-bold text-[var(--vp-resp)]">
-                {!state.sensors.resp ? '—' : state.capnoVariant === 'apnea' ? '0' : Math.round(state.rr)}
+                {respDisplayed}
               </div>
-              <div className="text-[13px] text-[var(--vp-muted)]">/min</div>
+              <div className="text-[12px] text-[var(--vp-muted)]">/min</div>
             </div>
             <div className="border-t border-[var(--vp-border)] pt-1.5">
-              <div className="text-[13px] font-bold text-[var(--vp-temp)]">TEMP</div>
+              <div className="text-[12.5px] font-bold text-[var(--vp-temp)]">TEMP</div>
               <div className="vp-num text-lg font-bold text-[var(--vp-temp)]">
                 {!state.sensors.temp ? '—' : `${state.temp.toFixed(1)}°C`}
               </div>
             </div>
             <div className="border-t border-[var(--vp-border)] pt-1.5">
-              <div className="text-[13px] font-bold text-[var(--vp-cvp)]">CVP</div>
+              <div className="text-[12.5px] font-bold text-[var(--vp-cvp)]">CVP</div>
               <div className="vp-num text-lg font-bold text-[var(--vp-cvp)]">
                 {!state.sensors.cvp ? '—' : `${Math.round(state.cvp)}`}
               </div>
+              <div className="text-[11px] text-[var(--vp-muted)]">mmHg</div>
             </div>
           </div>
 
           {(state.morphology.artifact !== 'none' || state.morphology.ectopy !== 'none') && (
             <div className="col-span-2 flex items-center gap-1.5 bg-[var(--vp-warn-bg)] px-3.5 py-2 text-[13px] font-semibold text-[var(--alnas-warm)] sm:col-span-4 lg:col-span-1">
-              <Activity className="h-4 w-4 shrink-0" />
+              <Activity className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span className="truncate">
-                {state.morphology.artifact !== 'none' ? `Artifact: ${state.morphology.artifact}` : ''}
-                {state.morphology.ectopy !== 'none' ? ` · Ectopy: ${state.morphology.ectopy}` : ''}
+                {state.morphology.artifact !== 'none'
+                  ? `Artifact: ${ARTIFACT_LABELS[state.morphology.artifact] || state.morphology.artifact}`
+                  : ''}
+                {state.morphology.artifact !== 'none' && state.morphology.ectopy !== 'none' ? ' · ' : ''}
+                {state.morphology.ectopy !== 'none'
+                  ? `Ectopy: ${state.morphology.ectopy.charAt(0).toUpperCase() + state.morphology.ectopy.slice(1)}`
+                  : ''}
               </span>
             </div>
           )}
         </div>
       </div>
 
-      {/* INTEGRATED DEFIBRILLATOR, PACER & CPR DOCK (Collapsible in Compact Dual ICU view for tall waveforms) */}
+      {/* INTEGRATED DEFIBRILLATOR, PACER & CPR DOCK */}
       {compact ? (
         <div className="shrink-0 border-t border-[var(--vp-monitor-border)] bg-[var(--vp-surface-alt)]">
           <button
@@ -406,7 +505,7 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
             className="flex w-full cursor-pointer items-center justify-between px-3 py-1.5 text-[12.5px] font-bold text-[var(--vp-text)] transition hover:bg-[var(--vp-surface)]"
           >
             <span className="flex items-center gap-1.5">
-              <Zap className="h-3.5 w-3.5 text-[var(--alnas-heart)]" />
+              <Zap className="h-3.5 w-3.5 text-[var(--alnas-heart)]" aria-hidden="true" />
               <span>Defibrillator · Pacer · CPR Dock</span>
               {state.cprActive && (
                 <span className="rounded bg-[var(--vp-warn-bg)] px-1.5 py-0.5 text-[11px] font-extrabold text-[var(--alnas-warm)]">
@@ -419,15 +518,22 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
                 </span>
               )}
             </span>
-            {showCompactDefib ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
+            {showCompactDefib ? (
+              <ChevronDown className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <ChevronUp className="h-4 w-4" aria-hidden="true" />
+            )}
           </button>
           {showCompactDefib && (
             <DefibPanel
               state={state}
               onUpdateDefib={onUpdateDefib}
               onCharge={onCharge}
+              onDisarm={onDisarm}
               onDeliverShock={onDeliverShock}
+              onApplyMagnet={onApplyMagnet}
               onToggleCpr={onToggleCpr}
+              cprStartedAt={cprStartedAt}
             />
           )}
         </div>
@@ -436,8 +542,11 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
           state={state}
           onUpdateDefib={onUpdateDefib}
           onCharge={onCharge}
+          onDisarm={onDisarm}
           onDeliverShock={onDeliverShock}
+          onApplyMagnet={onApplyMagnet}
           onToggleCpr={onToggleCpr}
+          cprStartedAt={cprStartedAt}
         />
       )}
     </section>

@@ -3,9 +3,9 @@
  */
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { Check, Columns2, Copy, Info, Monitor, QrCode, Smartphone, Users, Wifi, Wind } from 'lucide-react';
+import { Check, Columns2, Copy, Info, Monitor, QrCode, RefreshCw, Smartphone, Users, Wifi, Wind } from 'lucide-react';
 import type { RoomRoster, ViewMode } from '../types/monitor';
-import type { NetworkInfo, SyncStatus, SyncTransport } from '../sync/useRoomSync';
+import { generateRoomCode, type NetworkInfo, type SyncStatus, type SyncTransport } from '../sync/useRoomSync';
 import { ClinicalDialog } from './ui/ClinicalDialog';
 
 interface SyncPairModalProps {
@@ -64,13 +64,32 @@ export const SyncPairModal: React.FC<SyncPairModalProps> = ({
 
   const copyLink = async () => {
     try {
-      await navigator.clipboard.writeText(pairUrl);
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(pairUrl);
+      } else {
+        const tmp = document.createElement('input');
+        tmp.value = pairUrl;
+        tmp.style.position = 'fixed';
+        tmp.style.opacity = '0';
+        document.body.appendChild(tmp);
+        tmp.select();
+        document.execCommand('copy');
+        document.body.removeChild(tmp);
+      }
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
       // Clipboard blocked
     }
   };
+
+  const rosterParts = [
+    roster.monitors > 0 ? `${roster.monitors}M` : null,
+    roster.controllers > 0 ? `${roster.controllers}C` : null,
+    roster.studios > 0 ? `${roster.studios}S` : null,
+    (roster.ventilators || 0) > 0 ? `${roster.ventilators}V` : null,
+    (roster.dualIcus || 0) > 0 ? `${roster.dualIcus}D` : null,
+  ].filter(Boolean);
 
   return (
     <ClinicalDialog
@@ -159,11 +178,11 @@ export const SyncPairModal: React.FC<SyncPairModalProps> = ({
               </span>
             </div>
             <div className="vp-num flex items-center gap-1.5 text-[13px] text-[var(--alnas-cyan-strong)]">
-              <Users className="h-3.5 w-3.5" />
+              <Users className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{roster.total} device(s)</span>
-              <span className="text-[var(--vp-muted)]">
-                ({roster.monitors}M / {roster.controllers}C)
-              </span>
+              {rosterParts.length > 0 && (
+                <span className="text-[var(--vp-muted)]">({rosterParts.join(' / ')})</span>
+              )}
             </div>
           </div>
 
@@ -183,9 +202,16 @@ export const SyncPairModal: React.FC<SyncPairModalProps> = ({
                 type="button"
                 onClick={copyLink}
                 aria-label="Copy pairing URL"
-                className="flex min-h-[38px] min-w-[40px] cursor-pointer items-center justify-center rounded-md border border-[var(--vp-border)] bg-[var(--vp-raised)] text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"
+                className="flex min-h-[38px] min-w-[40px] cursor-pointer items-center justify-center gap-1 rounded-md border border-[var(--vp-border)] bg-[var(--vp-raised)] px-2.5 text-[12px] font-bold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"
               >
-                {copied ? <Check className="h-4 w-4 text-[var(--alnas-emerald)]" /> : <Copy className="h-4 w-4" />}
+                {copied ? (
+                  <>
+                    <Check className="h-4 w-4 text-[var(--alnas-emerald)]" aria-hidden="true" />
+                    <span className="text-[var(--alnas-emerald)]">Copied</span>
+                  </>
+                ) : (
+                  <Copy className="h-4 w-4" aria-hidden="true" />
+                )}
               </button>
             </div>
             <div className="grid grid-cols-2 gap-2 pt-1">
@@ -248,9 +274,22 @@ export const SyncPairModal: React.FC<SyncPairModalProps> = ({
                   const clean = sanitizeRoom(joinInput);
                   if (clean) onChangeRoomCode(clean);
                 }}
-                className="min-h-[38px] cursor-pointer rounded-md bg-[#0076a3] px-4 text-[13px] font-bold text-white hover:bg-[#008fc1]"
+                className="min-h-[38px] cursor-pointer rounded-md bg-[#0076a3] px-4 text-[13px] font-bold text-white hover:bg-[#005d82]"
               >
                 Join Room
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const fresh = generateRoomCode();
+                  setJoinInput(fresh);
+                  onChangeRoomCode(fresh);
+                }}
+                title="Generate a fresh random room code"
+                className="flex min-h-[38px] cursor-pointer items-center gap-1 rounded-md border border-[var(--vp-border)] bg-[var(--vp-raised)] px-2.5 text-[12px] font-bold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"
+              >
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>New</span>
               </button>
             </div>
           </div>

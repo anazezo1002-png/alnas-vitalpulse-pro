@@ -1,7 +1,7 @@
 /* Al Nas VitalPulse Pro — Official Al Nas Hospital (16441) Dual Day & Night Clinical Design System.
  * Built with Modern Web Guidance (color-scheme + light-dark() + dark oscilloscope + native <dialog> + forced-colors),
  * Al Nas Hospital's authentic 6-tile brand palette (#020D19, #008FC1, #582D83, #E91C2D, #FA9E00, #8DC63F),
- * and high-density hospital telemetry craft with WCAG 2.2 AA contrast discipline.
+ * and high-density hospital telemetry craft with strict WCAG 2.2 AA contrast & print-ready ECG output.
  */
 @import "tailwindcss";
 
@@ -22,43 +22,47 @@
   --alnas-cyan-strong: light-dark(#005d82, #38cbf8);
   --alnas-purple: light-dark(#582d83, #b794f6);
   --alnas-lime: #8dc63f;
-  --alnas-emerald: light-dark(#157a37, #18c973);
+  --alnas-emerald: light-dark(#0f6b2e, #18c973);
   --alnas-heart: light-dark(#c91423, #f43f5e);
   --alnas-warm: light-dark(#9a5300, #fa9e00);
 
   /* Adaptive Morning Ward (Light) & Night ICU (Al Nas Deep Navy #020D19) Surface Scale */
   --vp-ground: light-dark(#eef4f8, #020d19);
+  --vp-bg: var(--vp-ground);
   --vp-surface: light-dark(#ffffff, #071626);
   --vp-surface-alt: light-dark(#f6f9fc, #04101d);
   --vp-raised: light-dark(#e7f0f7, #0e2238);
   --vp-hover: light-dark(#dbe8f3, #152e4a);
-  --vp-border: light-dark(#dde7f0, #1c3550);
+  --vp-border: light-dark(#cddbe8, #1f3b58);
+  --vp-control-border: light-dark(#8ea6bd, #33557a);
   --vp-rule: light-dark(#e8eff6, #11263c);
 
   /* WCAG 2.2 AA/AAA Text Hierarchy (>= 6.5:1 on both Day and Night surfaces) */
   --vp-text: light-dark(#020d19, #f4f8fc);
   --vp-text-secondary: light-dark(#1f364d, #d3e1ef);
-  --vp-muted: light-dark(#3f576f, #9cb3c9);
+  --vp-muted: light-dark(#3b526a, #9cb3c9);
+  --vp-text-muted: var(--vp-muted);
   --vp-on-accent: light-dark(#ffffff, #020d19);
 
   /* Adaptive High-Contrast IEC Clinical Telemetry Numerics (WCAG AA on Day & Night panels) */
-  --vp-ecg: light-dark(#04723e, #00f07a);
-  --vp-spo2: light-dark(#006894, #1ad8ff);
+  --vp-ecg: light-dark(#046c3a, #00f07a);
+  --vp-spo2: light-dark(#00658f, #1ad8ff);
   --vp-abp: light-dark(#b91224, #ff5468);
-  --vp-etco2: light-dark(#8f5200, #facc15);
+  --vp-etco2: light-dark(#8a4e00, #facc15);
   --vp-resp: light-dark(#1b2e44, #e2e8f0);
   --vp-temp: light-dark(#9a5300, #fa9e00);
   --vp-cvp: light-dark(#0369a1, #38bdf8);
 
   /* Active Selection & Status Tints */
-  --vp-active-bg: light-dark(rgba(0, 143, 193, 0.11), rgba(24, 168, 220, 0.16));
+  --vp-active-bg: light-dark(rgba(0, 118, 163, 0.11), rgba(24, 168, 220, 0.16));
   --vp-picu-bg: light-dark(rgba(88, 45, 131, 0.1), rgba(167, 139, 250, 0.16));
-  --vp-danger-bg: light-dark(rgba(233, 28, 45, 0.08), rgba(233, 28, 45, 0.16));
-  --vp-danger-border: light-dark(rgba(201, 20, 35, 0.42), rgba(244, 63, 94, 0.52));
+  --vp-danger: var(--alnas-heart);
+  --vp-danger-bg: light-dark(rgba(201, 20, 35, 0.08), rgba(233, 28, 45, 0.16));
+  --vp-danger-border: light-dark(rgba(185, 18, 36, 0.48), rgba(244, 63, 94, 0.55));
   --vp-danger-text: light-dark(#9f1222, #fecdd3);
-  --vp-warn-bg: light-dark(rgba(250, 158, 0, 0.12), rgba(250, 158, 0, 0.16));
-  --vp-warn-border: light-dark(rgba(154, 83, 0, 0.45), rgba(250, 158, 0, 0.52));
-  --vp-ok-bg: light-dark(rgba(21, 122, 55, 0.1), rgba(34, 197, 94, 0.16));
+  --vp-warn-bg: light-dark(rgba(250, 158, 0, 0.13), rgba(250, 158, 0, 0.16));
+  --vp-warn-border: light-dark(rgba(154, 83, 0, 0.48), rgba(250, 158, 0, 0.55));
+  --vp-ok-bg: light-dark(rgba(15, 107, 46, 0.1), rgba(34, 197, 94, 0.16));
 
   /* Typography — Public Sans primary UI + tabular numeric precision */
   --vp-font-ui: 'Public Sans', system-ui, -apple-system, sans-serif;
@@ -67,7 +71,7 @@
   /* Monitor Shell Tokens (adapt to Day/Night while oscilloscope glass stays dark) */
   --vp-monitor-bg: light-dark(#ffffff, #05111e);
   --vp-monitor-panel: light-dark(#f8fbfe, #081829);
-  --vp-monitor-border: light-dark(#dae5ef, #19314b);
+  --vp-monitor-border: light-dark(#d2e0ec, #1b3652);
   --vp-monitor-accent: light-dark(#0076a3, #18a8dc);
   --vp-monitor-radius: 8px;
   --vp-overlay-shadow: 0 20px 50px rgba(2, 13, 25, 0.42);
@@ -76,13 +80,14 @@
   --vp-scroll-track: light-dark(#e6eef6, #020d19);
   --vp-scroll-thumb: light-dark(#92a9c0, #24405e);
   scrollbar-color: var(--vp-scroll-thumb) var(--vp-scroll-track);
+  scrollbar-width: thin;
   accent-color: var(--alnas-cyan);
   caret-color: var(--alnas-cyan);
 }
 
 /* 4 Hospital Hardware Skins (Al Nas default + Philips, Mindray, Zoll) */
 [data-skin="alnas"] {
-  --vp-monitor-border: light-dark(#d8e4ee, #183654);
+  --vp-monitor-border: light-dark(#d2e0ec, #1b3652);
   --vp-monitor-accent: light-dark(#0076a3, #18a8dc);
   --vp-monitor-radius: 8px;
 }
@@ -95,7 +100,7 @@
 
 [data-skin="mindray"] {
   --vp-monitor-border: light-dark(#bbf7d0, #1f3b4a);
-  --vp-monitor-accent: light-dark(#15803d, #18c973);
+  --vp-monitor-accent: light-dark(#0f6b2e, #18c973);
   --vp-monitor-radius: 8px;
 }
 
@@ -105,80 +110,130 @@
   --vp-monitor-radius: 4px;
 }
 
-/* Always-Dark Surgical Oscilloscope Glass (Al Nas Midnight #020A13 in both Day & Night modes) */
-.vp-oscilloscope {
-  color-scheme: only dark;
-  background-color: #020a13;
-  color: #f4f8fc;
-  accent-color: #18a8dc;
+@layer base {
+  * {
+    box-sizing: border-box;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: var(--vp-ground);
+    color: var(--vp-text);
+    font-family: var(--vp-font-ui);
+    font-size: 14px;
+    overscroll-behavior: none;
+  }
+
+  /* Native scroll lock behind open modal <dialog> */
+  html:has(dialog.vp-dialog[open]:modal) {
+    overflow: hidden;
+  }
+
+  ::selection {
+    background: rgba(0, 143, 193, 0.28);
+    color: var(--vp-text);
+  }
+
+  /* WCAG 2.2 AA/AAA visible keyboard focus ring across all interactive elements */
+  :where(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid var(--alnas-cyan);
+    outline-offset: 2px;
+  }
 }
 
-* {
-  box-sizing: border-box;
-}
+@layer components {
+  /* Always-Dark Surgical Oscilloscope Glass (Al Nas Midnight #020A13 in both Day & Night modes) */
+  .vp-oscilloscope {
+    color-scheme: only dark;
+    background-color: #020a13;
+    color: #f4f8fc;
+    accent-color: #18a8dc;
+  }
 
-html,
-body,
-#root {
-  height: 100%;
-  margin: 0;
-  padding: 0;
-  background-color: var(--vp-ground);
-  color: var(--vp-text);
-  font-family: var(--vp-font-ui);
-  font-size: 14px;
-  overscroll-behavior: none;
-}
+  /* Tabular telemetry figures for medical measurements & room codes */
+  .vp-num {
+    font-family: var(--vp-font-num);
+    font-variant-numeric: tabular-nums;
+  }
 
-::selection {
-  background: rgba(0, 143, 193, 0.28);
-  color: var(--vp-text);
-}
+  /* Calibrated elevation reserved strictly for true overlays (native <dialog> & floating quiz panel) */
+  .vp-overlay-panel {
+    box-shadow: var(--vp-overlay-shadow); /* taste-skill-ignore */
+  }
 
-/* WCAG 2.2 AA/AAA visible keyboard focus ring */
-:where(button, a, input, select, summary, [tabindex]):focus-visible {
-  outline: 2px solid var(--alnas-cyan);
-  outline-offset: 2px;
-}
+  /* Native <dialog> modern-web-guidance rules */
+  dialog.vp-dialog {
+    margin: auto;
+    padding: 0;
+    border: 1px solid var(--vp-border);
+    border-radius: 10px;
+    background: var(--vp-surface);
+    color: var(--vp-text);
+    box-shadow: var(--vp-overlay-shadow); /* taste-skill-ignore */
+    max-width: calc(100dvw - 1.5rem);
+    max-height: calc(100dvh - 1.5rem);
+    overflow: hidden;
+  }
 
-/* Tabular telemetry figures for medical measurements & room codes */
-.vp-num {
-  font-family: var(--vp-font-num);
-  font-variant-numeric: tabular-nums;
-}
+  dialog.vp-dialog[open] {
+    display: flex;
+    flex-direction: column;
+  }
 
-/* Calibrated elevation reserved strictly for true overlays (native <dialog> & floating quiz panel) */
-.vp-overlay-panel {
-  box-shadow: var(--vp-overlay-shadow); /* taste-skill-ignore */
-}
+  dialog.vp-dialog:modal {
+    overscroll-behavior: contain;
+  }
 
-/* Native <dialog> modern-web-guidance rules (prevent page scroll behind modal) */
-dialog.vp-dialog {
-  margin: auto;
-  padding: 0;
-  border: 1px solid var(--vp-border);
-  border-radius: 10px;
-  background: var(--vp-surface);
-  color: var(--vp-text);
-  box-shadow: var(--vp-overlay-shadow); /* taste-skill-ignore */
-  max-width: calc(100dvw - 1.5rem);
-  max-height: calc(100dvh - 1.5rem);
-  overflow: hidden;
-}
+  dialog.vp-dialog::backdrop {
+    background: light-dark(rgba(2, 13, 25, 0.54), rgba(1, 7, 14, 0.8));
+  }
 
-dialog.vp-dialog[open] {
-  display: flex;
-  flex-direction: column;
-}
-
-dialog.vp-dialog:modal {
-  overscroll-behavior: contain;
-}
-
-dialog.vp-dialog::backdrop {
-  background: light-dark(rgba(2, 13, 25, 0.54), rgba(1, 7, 14, 0.8));
-  overflow: hidden;
-  overscroll-behavior: contain;
+  /* Clinical precision range sliders (Chromium + Firefox + WCAG keyboard focus) */
+  input[type="range"].vp-slider {
+    -webkit-appearance: none;
+    appearance: none;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--vp-control-border);
+    cursor: pointer;
+  }
+  input[type="range"].vp-slider:focus-visible {
+    outline: 2px solid var(--alnas-cyan);
+    outline-offset: 4px;
+  }
+  input[type="range"].vp-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 20px;
+    height: 20px;
+    border-radius: 999px;
+    background: var(--vp-surface);
+    border: 2.5px solid var(--alnas-cyan);
+    cursor: pointer;
+    transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.14s ease;
+  }
+  input[type="range"].vp-slider::-webkit-slider-thumb:hover,
+  input[type="range"].vp-slider::-webkit-slider-thumb:active {
+    transform: scale(1.14);
+    border-color: var(--alnas-purple);
+  }
+  input[type="range"].vp-slider::-moz-range-track {
+    height: 6px;
+    border-radius: 999px;
+    background: var(--vp-control-border);
+  }
+  input[type="range"].vp-slider::-moz-range-thumb {
+    width: 20px;
+    height: 20px;
+    border-radius: 999px;
+    background: var(--vp-surface);
+    border: 2.5px solid var(--alnas-cyan);
+    cursor: pointer;
+  }
 }
 
 /* Legacy WebKit scrollbar fallback */
@@ -196,37 +251,10 @@ dialog.vp-dialog::backdrop {
   }
 }
 
-/* Clinical precision range sliders (adaptive Day & Night) */
-input[type="range"].vp-slider {
-  -webkit-appearance: none;
-  appearance: none;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--vp-border);
-  outline: none;
-  cursor: pointer;
-}
-input[type="range"].vp-slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 20px;
-  height: 20px;
-  border-radius: 999px;
-  background: var(--vp-surface);
-  border: 2.5px solid var(--alnas-cyan);
-  cursor: pointer;
-  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.14s ease;
-}
-input[type="range"].vp-slider::-webkit-slider-thumb:hover,
-input[type="range"].vp-slider::-webkit-slider-thumb:active {
-  transform: scale(1.14);
-  border-color: var(--alnas-purple);
-}
-
-/* IEC 60601-1-8 Alarm Flash (high-contrast in both Day & Night) */
+/* IEC 60601-1-8 Alarm Flash (WCAG 2.2 AA >= 5.3:1 in both animated & static reduced-motion modes) */
 @keyframes alarmFlashHigh {
   0%, 100% {
-    background-color: #d11626;
+    background-color: #c91423;
     color: #ffffff;
   }
   50% {
@@ -237,19 +265,23 @@ input[type="range"].vp-slider::-webkit-slider-thumb:active {
 
 @keyframes alarmFlashMed {
   0%, 100% {
-    background-color: #c26a00;
+    background-color: #a65600;
     color: #ffffff;
   }
   50% {
-    background-color: #854600;
+    background-color: #7c3f00;
     color: #fef3c7;
   }
 }
 
 .alarm-banner-high {
+  background-color: #c91423;
+  color: #ffffff;
   animation: alarmFlashHigh 0.7s infinite;
 }
 .alarm-banner-med {
+  background-color: #a65600;
+  color: #ffffff;
   animation: alarmFlashMed 1.15s infinite;
 }
 
@@ -257,6 +289,7 @@ input[type="range"].vp-slider::-webkit-slider-thumb:active {
 @media (prefers-contrast: more) {
   :root {
     --vp-border: light-dark(#64748b, #4a6e94);
+    --vp-control-border: light-dark(#334155, #6e94bd);
     --vp-monitor-border: light-dark(#475569, #547aa3);
   }
 }
@@ -265,10 +298,12 @@ input[type="range"].vp-slider::-webkit-slider-thumb:active {
   .vp-dialog,
   button,
   input,
-  select {
+  select,
+  textarea,
+  [role="tab"] {
     border: 1px solid CanvasText;
   }
-  :where(button, a, input, select):focus-visible {
+  :where(button, a, input, select, textarea, [role="tab"]):focus-visible {
     outline: 2px solid Highlight;
   }
 }
@@ -281,5 +316,59 @@ input[type="range"].vp-slider::-webkit-slider-thumb:active {
   * {
     scroll-behavior: auto !important;
     transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
+
+/* Clinical Print Stylesheet — cleanly isolates open 12-Lead ECG / CodeTrack Log in landscape */
+@media print {
+  @page {
+    size: landscape;
+    margin: 10mm;
+  }
+
+  html,
+  body,
+  #root {
+    background: #ffffff !important;
+    color: #020d19 !important;
+    height: auto !important;
+    overflow: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .vp-print-hide {
+    display: none !important;
+  }
+
+  body:has(dialog.vp-dialog[open]) > #root > *:not(dialog),
+  body:has(dialog.vp-dialog[open]) aside,
+  body:has(dialog.vp-dialog[open]) header,
+  body:has(dialog.vp-dialog[open]) nav,
+  body:has(dialog.vp-dialog[open]) main {
+    display: none !important;
+  }
+
+  dialog.vp-dialog[open] {
+    position: static !important;
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: none !important;
+    margin: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+
+  dialog.vp-dialog[open]::backdrop {
+    display: none !important;
+  }
+
+  dialog.vp-dialog[open] > div {
+    overflow: visible !important;
+    max-height: none !important;
   }
 }

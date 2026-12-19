@@ -3,7 +3,7 @@
  * with Reference Loop Save/Compare Overlay, ARDS Bird-Beak, Auto-PEEP Gap & ETT Leak highlights.
  * Matches Dräger Blue-on-White (#2B508E on #FFFFFF) and Classic Blue dark modes cleanly.
  */
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Bookmark, Trash2 } from 'lucide-react';
 import type { DragerSkin, PatientProfileId, VentilatorState } from '../../types/monitor';
 import { generateVentLoops, type VentLoopData } from '../../engine/ventilator';
@@ -11,6 +11,7 @@ import { generateVentLoops, type VentLoopData } from '../../engine/ventilator';
 interface DragerLoopsCanvasProps {
   vent: VentilatorState;
   profile: PatientProfileId;
+  weightKg?: number;
   skin: DragerSkin;
   isDarkTheme: boolean;
   compact?: boolean;
@@ -19,6 +20,7 @@ interface DragerLoopsCanvasProps {
 export const DragerLoopsCanvas: React.FC<DragerLoopsCanvasProps> = ({
   vent,
   profile,
+  weightKg,
   skin,
   isDarkTheme,
   compact = false,
@@ -30,7 +32,7 @@ export const DragerLoopsCanvas: React.FC<DragerLoopsCanvasProps> = ({
   const [refLoop, setRefLoop] = useState<VentLoopData | null>(null);
   const [boxSizes, setBoxSizes] = useState({ pvW: 230, pvH: 190, fvW: 230, fvH: 190 });
 
-  const liveLoop = generateVentLoops(vent, profile);
+  const liveLoop = useMemo(() => generateVentLoops(vent, profile, weightKg), [vent, profile, weightKg]);
   const useDark = skin === 'classic_blue' || (skin === 'v800_white_blue' && isDarkTheme);
 
   useEffect(() => {
@@ -65,8 +67,12 @@ export const DragerLoopsCanvas: React.FC<DragerLoopsCanvasProps> = ({
       const W = type === 'pv' ? boxSizes.pvW : boxSizes.fvW;
       const H = type === 'pv' ? boxSizes.pvH : boxSizes.fvH;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.round(W * dpr);
-      canvas.height = Math.round(H * dpr);
+      const targetW = Math.round(W * dpr);
+      const targetH = Math.round(H * dpr);
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
       ctx.fillStyle = useDark ? '#08192B' : '#FFFFFF';
@@ -180,18 +186,19 @@ export const DragerLoopsCanvas: React.FC<DragerLoopsCanvasProps> = ({
         ctx.fill();
       }
 
-      // Axis labels
+      // Axis labels + calibrated numeric end ticks
       ctx.fillStyle = useDark ? '#93B4D4' : '#4C647E';
       ctx.font = '600 10px "Public Sans", sans-serif';
       if (type === 'pv') {
-        ctx.fillText('V (mL)', 4, 11);
+        ctx.fillText(`V ${Math.round(maxV)}`, 2, 11);
+        ctx.fillText('0', padL - 10, padT + ph + 3);
         ctx.textAlign = 'right';
-        ctx.fillText('Paw (mbar)', W - 6, H - 5);
+        ctx.fillText(`Paw ${maxP} mbar`, W - 6, H - 5);
       } else {
-        ctx.fillText('+Flow', 2, 11);
-        ctx.fillText('-Exp', 2, H - 6);
+        ctx.fillText(`+${maxF}`, 2, 11);
+        ctx.fillText(`-${maxF}`, 2, H - 6);
         ctx.textAlign = 'right';
-        ctx.fillText('Vol (mL)', W - 6, H - 5);
+        ctx.fillText(`Vol ${Math.round(maxV)} mL`, W - 6, H - 5);
       }
       ctx.textAlign = 'left';
     };
@@ -246,15 +253,23 @@ export const DragerLoopsCanvas: React.FC<DragerLoopsCanvasProps> = ({
           <div className="mb-1 flex shrink-0 items-center justify-between text-[13px] font-bold">
             <span>P–V Loop</span>
             {liveLoop.overdistensionBeak ? (
-              <span className="rounded bg-[#DC2626]/15 px-1.5 py-0.5 text-[11px] font-extrabold text-[#DC2626]">
+              <span
+                className={`rounded px-1.5 py-0.5 text-[11px] font-extrabold ${
+                  useDark ? 'bg-[#DC2626]/25 text-[#FCA5A5]' : 'bg-[#DC2626]/15 text-[#B91C1C]'
+                }`}
+              >
                 Beaking
               </span>
             ) : liveLoop.leakGap ? (
-              <span className="rounded bg-[#E97600]/15 px-1.5 py-0.5 text-[11px] font-extrabold text-[#B45309]">
+              <span
+                className={`rounded px-1.5 py-0.5 text-[11px] font-extrabold ${
+                  useDark ? 'bg-[#FA9E00]/22 text-[#FCD34D]' : 'bg-[#FA9E00]/15 text-[#9A5300]'
+                }`}
+              >
                 Open Leak
               </span>
             ) : (
-              <span className="text-[12px] font-semibold opacity-65">Compliance</span>
+              <span className="text-[12px] font-semibold opacity-75">Compliance</span>
             )}
           </div>
           <div ref={pvWrapRef} className="h-[145px] w-full overflow-hidden rounded border border-black/5 lg:h-auto lg:min-h-[140px] lg:flex-1">
@@ -267,11 +282,15 @@ export const DragerLoopsCanvas: React.FC<DragerLoopsCanvasProps> = ({
           <div className="mb-1 flex shrink-0 items-center justify-between text-[13px] font-bold">
             <span>F–V Loop</span>
             {liveLoop.airTrappingGap ? (
-              <span className="rounded bg-[#E97600]/15 px-1.5 py-0.5 text-[11px] font-extrabold text-[#B45309]">
+              <span
+                className={`rounded px-1.5 py-0.5 text-[11px] font-extrabold ${
+                  useDark ? 'bg-[#FA9E00]/22 text-[#FCD34D]' : 'bg-[#FA9E00]/15 text-[#9A5300]'
+                }`}
+              >
                 Auto-PEEP
               </span>
             ) : (
-              <span className="text-[12px] font-semibold opacity-65">Resistance</span>
+              <span className="text-[12px] font-semibold opacity-75">Resistance</span>
             )}
           </div>
           <div ref={fvWrapRef} className="h-[145px] w-full overflow-hidden rounded border border-black/5 lg:h-auto lg:min-h-[140px] lg:flex-1">

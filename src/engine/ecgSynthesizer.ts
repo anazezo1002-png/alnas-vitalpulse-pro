@@ -7,6 +7,7 @@
  * razor VVI/DDD pacing spikes), plus 12-Lead projection and artifacts.
  */
 import type { PatientState, RhythmId, StemiTerritory } from '../types/monitor';
+import { isTcpCapturing } from './clinicalHelpers';
 
 export interface EcgStepResult {
   voltageMv: number;
@@ -20,6 +21,11 @@ export interface EcgStepResult {
   mechanicalBeat: boolean;
   syncMarker: boolean;
   pacerSpike: boolean;
+  /** Beat-locked diagnostic metadata for accurate 12-Lead projection at any HR. */
+  dtMs?: number;
+  fastCompress?: number;
+  beatDropped?: boolean;
+  tcpCapturing?: boolean;
 }
 
 export interface Lead12Sample {
@@ -99,6 +105,10 @@ export class EcgSynthesizer {
   private lastRhythm: RhythmId | null = null;
   private lastRPeakBeat = -1;
   private lastPacerBeat = -1;
+  private prevAtrialSpikeOn = false;
+  private prevVentSpikeOn = false;
+  private prevAsyncSpikeOn = false;
+  private prevTcpNonCapSpikeOn = false;
   private currentBeatIsPvc = false;
   private currentBeatDropped = false;
   private currentPrMs = 160;
@@ -115,6 +125,10 @@ export class EcgSynthesizer {
     this.lastRhythm = null;
     this.lastRPeakBeat = -1;
     this.lastPacerBeat = -1;
+    this.prevAtrialSpikeOn = false;
+    this.prevVentSpikeOn = false;
+    this.prevAsyncSpikeOn = false;
+    this.prevTcpNonCapSpikeOn = false;
     this.currentBeatIsPvc = false;
     this.currentBeatDropped = false;
     this.currentPrMs = 160;
@@ -126,7 +140,7 @@ export class EcgSynthesizer {
   }
 
   /** Advance synthesizer by dt seconds and compute Lead-view voltage + R-peak trigger. */
-  public step(state: PatientState, dt: number): EcgStepResult {
+  public step(state: PatientState, dt: number, opts?: { skipBuiltInSt?: boolean }): EcgStepResult {
     this.timeSec += dt;
     const t = this.timeSec;
     const { rhythm, morphology, defib } = state;
@@ -137,7 +151,11 @@ export class EcgSynthesizer {
       this.beatIndex = 0;
       this.beatElapsedSec = 0;
       this.lastRPeakBeat = -1;
-      this.prepareBeat(state, false);
+      this.prevAtrialSpikeOn = false;
+      this.prevVentSpikeOn = false;
+      this.prevAsyncSpikeOn = false;
+      this.prevTcpNonCapSpikeOn = false;
+      this.prepareBeat(state, isTcpCapturing(state));
     }
 
     // Lead-off artifact overrides trace with realistic flat/buzz line
@@ -150,19 +168,18 @@ export class EcgSynthesizer {
         mechanicalBeat: false,
         syncMarker: false,
         pacerSpike: false,
+        dtMs: 0,
+        fastCompress: 1,
+        beatDropped: true,
+        tcpCapturing: false,
       };
     }
 
-    // Check active Transcutaneous Pacing capture
-    const tcpCapturing =
-      defib.pacerActive &&
-      defib.pacerMa >= defib.pacerThresholdMa &&
-      defib.pacerRate > 0 &&
-      rhythm !== 'vfib_coarse' &&
-      rhythm !== 'vfib_fine';
+    // Demand Transcutaneous Pacing capture (captures asystole or whenever pacerRate > intrinsic HR)
+    const tcpCapturing = isTcpCapturing(state);
 
     const effectiveHr = tcpCapturing
-      ? Math.max(defib.pacerRate, state.hr)
+      ? defib.pacerRate
       : Math.max(0, Math.min(450, state.hr));
 
     // Keep beat duration synced smoothly when user drags HR slider on regular rhythms
@@ -172,6 +189,7 @@ export class EcgSynthesizer {
       rhythm !== 'mat' &&
       rhythm !== 'vtach_poly' &&
       rhythm !== 'sinus_pause' &&
+      rhythm !== 'sinus_arrhythmia' &&
       rhythm !== 'paced_oversensing' &&
       rhythm !== 'paced_runaway'
     ) {
@@ -183,7 +201,7 @@ export class EcgSynthesizer {
 
     const hasOrganizedBeats =
       effectiveHr > 0.5 &&
-      rhythm !== 'asystole' &&
+      (rhythm !== 'asystole' || tcpCapturing) &&
       rhythm !== 'vfib_coarse' &&
       rhythm !== 'vfib_fine';
 
@@ -207,32 +225,45 @@ export class EcgSynthesizer {
     const atrialPeriodSec = 60 / atrialBpm;
     this.atrialElapsedSec = (this.atrialElapsedSec + dt) % atrialPeriodSec;
 
-    // Independent TCP pacer phase when TCP is enabled
+    // Non-capturing demand TCP pacer phase (fires only when pacerActive, NOT capturing, and demand rate > intrinsic HR)
     let tcpSpikeVoltage = 0;
-    if (defib.pacerActive && defib.pacerRate > 0) {
+    const tcpNonCapActive =
+      defib.pacerActive &&
+      !tcpCapturing &&
+      defib.pacerRate > 0 &&
+      (rhythm === 'asystole' || rhythm === 'vfib_coarse' || rhythm === 'vfib_fine' || defib.pacerRate > state.hr);
+    if (tcpNonCapActive) {
       this.pacerPhase += dt * (defib.pacerRate / 60);
       if (this.pacerPhase >= 1.0) {
         this.pacerPhase -= Math.floor(this.pacerPhase);
         this.lastPacerBeat += 1;
       }
-      if (this.pacerPhase < 0.008) {
+      const tcpNow = this.pacerPhase < 0.008;
+      if (tcpNow) {
         tcpSpikeVoltage = 1.75;
-        pacerSpike = true;
+        if (!this.prevTcpNonCapSpikeOn) pacerSpike = true;
       }
+      this.prevTcpNonCapSpikeOn = tcpNow;
+    } else {
+      this.prevTcpNonCapSpikeOn = false;
     }
 
     // Independent asynchronous pacer clock for Pacemaker Undersensing (marches blindly at 72/min -> R-on-T risk!)
     let undersenseSpikeMv = 0;
     if (!tcpCapturing && rhythm === 'paced_undersensing') {
-      const asyncPeriod = 60 / 72; // 0.833s fixed unsensed pacer escape rate
+      const asyncPeriod = 60 / 72;
       this.asyncPacerElapsedSec = (this.asyncPacerElapsedSec + dt) % asyncPeriod;
       const asyncMs = this.asyncPacerElapsedSec * 1000;
-      if (asyncMs >= 140 && asyncMs <= 146) {
+      const asyncNow = asyncMs >= 140 && asyncMs <= 146;
+      if (asyncNow) {
         undersenseSpikeMv = 1.85;
-        pacerSpike = true;
+        if (!this.prevAsyncSpikeOn) pacerSpike = true;
       } else if (asyncMs > 146 && asyncMs <= 153) {
         undersenseSpikeMv = -0.36;
       }
+      this.prevAsyncSpikeOn = asyncNow;
+    } else {
+      this.prevAsyncSpikeOn = false;
     }
 
     // Compute QRS anchor time inside current beat (in seconds)
@@ -240,29 +271,38 @@ export class EcgSynthesizer {
     const dtMs = (this.beatElapsedSec - qrsTimeSec) * 1000;
     const fc = this.getFastCompress();
 
-    // Flag native pacemaker spikes cleanly for monitor marker rendering across all paced modes
-    if (!tcpCapturing) {
-      if (rhythm === 'paced_a' && dtMs >= -188 * fc && dtMs <= -181 * fc) {
-        pacerSpike = true;
-      } else if (
-        rhythm === 'paced_v' ||
-        rhythm === 'paced_av' ||
-        rhythm === 'paced_vat' ||
-        rhythm === 'paced_biv' ||
-        rhythm === 'paced_fail_capture' ||
-        rhythm === 'paced_oversensing' ||
-        rhythm === 'paced_pmt' ||
-        rhythm === 'paced_runaway'
-      ) {
-        const vSpikeStart = rhythm === 'paced_biv' ? -36 * fc : -46 * fc;
-        const vSpikeEnd = rhythm === 'paced_biv' ? -29 * fc : -39 * fc;
-        if (dtMs >= vSpikeStart && dtMs <= vSpikeEnd) pacerSpike = true;
-        if (rhythm === 'paced_av' && dtMs >= -184 * fc && dtMs <= -177 * fc) pacerSpike = true;
+    // Edge-triggered pacer spike markers (strictly 1 pulse per spike -> zero multi-oscillator buzz!)
+    let atrialSpikeNow = false;
+    let ventSpikeNow = false;
+    if (tcpCapturing) {
+      ventSpikeNow = dtMs >= -46 * fc && dtMs <= -39 * fc;
+    } else if (rhythm === 'paced_a') {
+      atrialSpikeNow = dtMs >= -188 * fc && dtMs <= -181 * fc;
+    } else if (
+      rhythm === 'paced_v' ||
+      rhythm === 'paced_av' ||
+      rhythm === 'paced_vat' ||
+      rhythm === 'paced_biv' ||
+      rhythm === 'paced_fail_capture' ||
+      rhythm === 'paced_oversensing' ||
+      rhythm === 'paced_pmt' ||
+      rhythm === 'paced_runaway'
+    ) {
+      const vSpikeStart = rhythm === 'paced_biv' ? -36 * fc : -46 * fc;
+      const vSpikeEnd = rhythm === 'paced_biv' ? -29 * fc : -39 * fc;
+      ventSpikeNow = dtMs >= vSpikeStart && dtMs <= vSpikeEnd;
+      if (rhythm === 'paced_av') {
+        atrialSpikeNow = dtMs >= -184 * fc && dtMs <= -177 * fc;
       }
     }
+    if (atrialSpikeNow && !this.prevAtrialSpikeOn) pacerSpike = true;
+    if (ventSpikeNow && !this.prevVentSpikeOn) pacerSpike = true;
+    this.prevAtrialSpikeOn = atrialSpikeNow;
+    this.prevVentSpikeOn = ventSpikeNow;
 
     // Compute pure Lead II cardiac voltage
-    let baseII = this.computeBaseLeadII(state, effectiveHr, tcpCapturing, qrsTimeSec, atrialPeriodSec);
+    const skipBuiltInSt = Boolean(opts?.skipBuiltInSt);
+    let baseII = this.computeBaseLeadII(state, effectiveHr, tcpCapturing, qrsTimeSec, atrialPeriodSec, skipBuiltInSt);
 
     // Superimpose blind asynchronous pacemaker spike in Undersensing
     if (undersenseSpikeMv !== 0) {
@@ -270,13 +310,13 @@ export class EcgSynthesizer {
     }
 
     // Add non-capturing TCP spike if TCP is on but below capture threshold
-    if (defib.pacerActive && !tcpCapturing && tcpSpikeVoltage > 0) {
+    if (tcpSpikeVoltage > 0) {
       baseII += tcpSpikeVoltage;
     }
 
     // Detect R-peak crossing cleanly once per conducted beat
     if (
-      !this.currentBeatDropped &&
+      (!this.currentBeatDropped || tcpCapturing) &&
       hasOrganizedBeats &&
       this.beatElapsedSec >= qrsTimeSec &&
       this.lastRPeakBeat !== this.beatIndex
@@ -301,17 +341,26 @@ export class EcgSynthesizer {
 
     // Project simultaneous multi-lead voltages (II, V1, V5 + selected lead)
     const gainScale = morphology.gainMmMv / 10;
-    const fastCompress = this.getFastCompress();
+    const fastCompress = fc;
+    const effectiveK =
+      rhythm === 'hyperkalemia'
+        ? Math.max(6.4, morphology.potassium)
+        : morphology.potassium;
+    const beatDroppedEff = this.currentBeatDropped && !tcpCapturing;
+
     const projectSingleLead = (leadKey: keyof Lead12Sample): number => {
       const proj = LEAD_PROJECTION[leadKey] || LEAD_PROJECTION.II;
       let val = leadKey === 'II' ? baseII : baseII * proj.r;
 
-      if (leadKey === 'V1' && rhythm !== 'vfib_coarse' && rhythm !== 'vfib_fine' && rhythm !== 'asystole') {
-        if (rhythm === 'brugada') {
-          // Authentic un-inverted Brugada Type-1 in V1: P wave + rSr' + coved high ST (>=2mm) -> deep symmetric negative T!
+      if (
+        leadKey === 'V1' &&
+        rhythm !== 'vfib_coarse' &&
+        rhythm !== 'vfib_fine' &&
+        (rhythm !== 'asystole' || tcpCapturing)
+      ) {
+        if (rhythm === 'brugada' && !tcpCapturing) {
           val = this.computeBrugadaV1(dtMs, fastCompress, this.currentPrMs);
-        } else if (rhythm === 'paced_biv') {
-          // Classic CRT / BiV hallmark: positive dominant R-wave in Lead V1 proving LV lateral wall capture!
+        } else if (rhythm === 'paced_biv' && !tcpCapturing) {
           let bivV1 = 0.11 * gauss(dtMs, -155 * fastCompress, 20 * fastCompress);
           if (dtMs >= -36 * fastCompress && dtMs <= -30 * fastCompress) bivV1 += 1.65;
           else if (dtMs > -30 * fastCompress && dtMs <= -24 * fastCompress) bivV1 -= 0.30;
@@ -319,33 +368,35 @@ export class EcgSynthesizer {
           bivV1 += -0.24 * gauss(dtMs, 36 * fastCompress, 16 * fastCompress);
           bivV1 += -0.26 * gauss(dtMs, 168 * fastCompress, 46 * fastCompress);
           val = bivV1;
-        } else if (rhythm === 'aflutter') {
-          // Classic positive discrete flutter waves in V1 + rS QRS
+        } else if (rhythm === 'aflutter' && !tcpCapturing) {
           const fPhase = this.atrialElapsedSec / atrialPeriodSec;
           const v1Flutter = 0.16 * gauss(fPhase, 0.5, 0.14);
           const v1Qrs =
             0.26 * gauss(dtMs, -6 * fastCompress, 7 * fastCompress) -
             0.95 * gauss(dtMs, 14 * fastCompress, 11 * fastCompress);
           val = v1Flutter + v1Qrs;
-        } else {
-          // Characteristic precordial rS pattern in V1
+        } else if (!beatDroppedEff && effectiveK < 8.4) {
           val = -0.62 * baseII + 0.26 * gauss(dtMs, -10 * fastCompress, 8 * fastCompress);
+        } else {
+          val = -0.62 * baseII;
         }
       }
 
       // Territory-specific STEMI elevation / reciprocal depression on live monitor leads
-      const territory =
-        rhythm === 'stemi' && morphology.stemiTerritory === 'none'
-          ? 'anterior'
-          : morphology.stemiTerritory;
-      if (territory !== 'none' && leadKey !== 'II') {
-        const baseStMm = rhythm === 'stemi' ? Math.max(3.5, morphology.stElevationMm) : morphology.stElevationMm;
-        const w = STEMI_TERRITORY_WEIGHTS[territory]?.[leadKey] ?? 0;
-        if (Math.abs(baseStMm * w) > 0.05) {
-          const stShape =
-            0.9 * gauss(dtMs, 65 * fastCompress, 36 * fastCompress) +
-            0.75 * gauss(dtMs, 125 * fastCompress, 48 * fastCompress);
-          val += baseStMm * 0.1 * w * stShape;
+      if (!skipBuiltInSt && !beatDroppedEff) {
+        const territory =
+          rhythm === 'stemi' && morphology.stemiTerritory === 'none'
+            ? 'anterior'
+            : morphology.stemiTerritory;
+        if (territory !== 'none' && leadKey !== 'II') {
+          const baseStMm = rhythm === 'stemi' ? Math.max(3.5, morphology.stElevationMm) : morphology.stElevationMm;
+          const w = STEMI_TERRITORY_WEIGHTS[territory]?.[leadKey] ?? 0;
+          if (Math.abs(baseStMm * w) > 0.05) {
+            const stShape =
+              0.9 * gauss(dtMs, 65 * fastCompress, 36 * fastCompress) +
+              0.75 * gauss(dtMs, 125 * fastCompress, 48 * fastCompress);
+            val += baseStMm * 0.1 * w * stShape;
+          }
         }
       }
 
@@ -364,7 +415,7 @@ export class EcgSynthesizer {
         ? leadV5
         : projectSingleLead(morphology.leadView);
 
-    const mechanicalBeat = rPeak && !state.pulseless && rhythm !== 'pea';
+    const mechanicalBeat = rPeak && (!state.pulseless || (tcpCapturing && rhythm === 'asystole')) && rhythm !== 'pea';
     const syncMarker = rPeak && defib.syncMode;
 
     return {
@@ -378,6 +429,10 @@ export class EcgSynthesizer {
       mechanicalBeat,
       syncMarker,
       pacerSpike,
+      dtMs,
+      fastCompress,
+      beatDropped: beatDroppedEff,
+      tcpCapturing,
     };
   }
 
@@ -417,7 +472,7 @@ export class EcgSynthesizer {
     const { rhythm, morphology } = state;
     const idx = this.beatIndex;
     const effectiveHr = tcpCapturing
-      ? Math.max(state.defib.pacerRate, state.hr)
+      ? state.defib.pacerRate
       : Math.max(1, Math.min(450, state.hr));
     const basePeriod = 60 / effectiveHr;
 
@@ -432,11 +487,11 @@ export class EcgSynthesizer {
       const r01 = (hashNoise(idx * 7.13 + 0.3) + 1) * 0.5;
       this.currentBeatDurationSec = Math.max(0.19, basePeriod * (0.76 + r01 * 0.52));
     } else if (!tcpCapturing && rhythm === 'sinus_pause') {
-      // Normal beats interrupted every 4th beat by a crisp ~2.4s flat isoelectric pause!
       this.currentBeatDurationSec = idx % 4 === 3 ? Math.max(2.35, basePeriod * 2.35) : basePeriod;
     } else if (!tcpCapturing && rhythm === 'paced_oversensing') {
-      // Normal VVI paced beats (~70/min = 0.86s) interrupted every 3rd beat by a 2.45s NO-SPIKE inhibited pause!
-      this.currentBeatDurationSec = idx % 3 === 2 ? 2.45 : 0.86;
+      // Scales cleanly with HR slider while preserving ~2.45s inhibited pause at default HR 38
+      const normalBeatSec = Math.max(0.45, Math.min(1.2, basePeriod * 0.56));
+      this.currentBeatDurationSec = idx % 3 === 2 ? Math.max(2.2, normalBeatSec * 2.8) : normalBeatSec;
     } else if (!tcpCapturing && rhythm === 'paced_runaway') {
       // Erratic rapid generator malfunction (~165-195 bpm)
       const r01 = (hashNoise(idx * 4.37 + 0.9) + 1) * 0.5;
@@ -494,6 +549,7 @@ export class EcgSynthesizer {
 
   private getQrsAnchorSec(state: PatientState, tcpCapturing: boolean): number {
     const dur = this.currentBeatDurationSec;
+    const fc = this.getFastCompress();
     if (tcpCapturing) return Math.min(0.20, dur * 0.28);
 
     // Mobitz I (Wenckebach): P-wave stays FIXED at 0.10s -> QRS shifts progressively RIGHT as PR lengthens!
@@ -514,8 +570,18 @@ export class EcgSynthesizer {
     if (state.rhythm === 'avb_1') {
       return Math.min(0.38, Math.max(0.28, dur * 0.38));
     }
-    // Default anchor: 0.256s at 75 bpm (exact phase 0.32 -> preserves 12-lead ST test alignment), scales smoothly for high HR
-    return Math.min(0.256, dur * 0.32);
+    // Atrial-paced & dual-chamber modes need >=210 ms*fc before QRS so atrial spikes never clip at HR 105-150 BPM!
+    if (
+      state.rhythm === 'paced_a' ||
+      state.rhythm === 'paced_av' ||
+      state.rhythm === 'paced_vat' ||
+      state.rhythm === 'paced_biv'
+    ) {
+      return Math.min(0.256, Math.max(dur * 0.32, Math.min(dur * 0.48, 0.215 * fc)));
+    }
+    // Default anchor: 0.256s at 75 bpm, ensuring sinus P-waves stay unclipped in sinus_tachy (105-150 BPM)
+    const minPAnchor = Math.min(dur * 0.42, ((this.currentPrMs + 32) / 1000) * fc);
+    return Math.min(0.256, Math.max(dur * 0.32, minPAnchor));
   }
 
   private computeBrugadaV1(dtMs: number, fastCompress: number, prMs: number): number {
@@ -537,7 +603,8 @@ export class EcgSynthesizer {
     effectiveHr: number,
     tcpCapturing: boolean,
     qrsTimeSec: number,
-    atrialPeriodSec: number
+    atrialPeriodSec: number,
+    skipBuiltInSt = false
   ): number {
     const t = this.timeSec;
     const dtMs = (this.beatElapsedSec - qrsTimeSec) * 1000;
@@ -782,9 +849,19 @@ export class EcgSynthesizer {
     const svtTight = rhythm === 'svt' || rhythm === 'jet' ? 0.84 : 1;
     const rSigmaMs = 9.5 * qrsScale * kQrsWide * chbWide * mobitz2Wide * wpwWide * svtTight * fc;
 
-    const baseStMm =
-      rhythm === 'stemi' ? Math.max(3.8, morphology.stElevationMm) : morphology.stElevationMm;
-    const stMv = baseStMm * 0.1;
+    const territoryForII =
+      rhythm === 'stemi' && morphology.stemiTerritory === 'none'
+        ? 'anterior'
+        : morphology.stemiTerritory;
+    const rawStMm =
+      skipBuiltInSt
+        ? 0
+        : rhythm === 'stemi'
+        ? Math.max(3.8, morphology.stElevationMm)
+        : morphology.stElevationMm;
+    const leadIIStWeight =
+      territoryForII !== 'none' ? (STEMI_TERRITORY_WEIGHTS[territoryForII]?.II ?? 0) : 1.0;
+    const stMv = rawStMm * 0.1 * leadIIStWeight;
 
     if (rhythm === 'wpw') {
       // WPW: NO Q-wave! Slurred asymmetric Delta wave directly from P-end into wide R-wave upstroke
@@ -899,14 +976,14 @@ export function generate12LeadSnapshot(
     V6: [],
   };
 
-  // Clone state forced to Lead II base for consistent projection
+  // Clone state forced to Lead II base with built-in ST suppressed so per-territory ST applies strictly ONCE!
   const baseState: PatientState = {
     ...state,
     morphology: {
       ...state.morphology,
       leadView: 'II',
       gainMmMv: 10,
-      stElevationMm: 0, // Applied per-territory below for true 12-lead localization!
+      stElevationMm: 0,
     },
   };
 
@@ -919,47 +996,58 @@ export function generate12LeadSnapshot(
     state.rhythm === 'stemi'
       ? Math.max(4.0, state.morphology.stElevationMm)
       : state.morphology.stElevationMm;
-
-  const effectiveHr = Math.max(0, state.hr);
-  const periodSec = effectiveHr > 5 ? 60 / effectiveHr : 1;
+  const effectiveK =
+    state.rhythm === 'hyperkalemia'
+      ? Math.max(6.4, state.morphology.potassium)
+      : state.morphology.potassium;
 
   for (let i = 0; i < count; i++) {
-    const t = i * dt;
-    const res = synth.step(baseState, dt);
+    const res = synth.step(baseState, dt, { skipBuiltInSt: true });
     const rawII = res.leads.II;
     const rawV1 = res.leads.V1;
-    const phase = effectiveHr > 5 ? (t / periodSec) % 1 : 0;
-    const stPulse = gauss(phase, 0.43, 0.08);
+    const dtMs = res.dtMs ?? 0;
+    const fc = res.fastCompress ?? 1;
+    const beatDropped = Boolean(res.beatDropped);
+    const tcpCap = Boolean(res.tcpCapturing);
+    const stDome =
+      0.92 * gauss(dtMs, 58 * fc, 34 * fc) +
+      0.82 * gauss(dtMs, 118 * fc, 48 * fc);
 
     (Object.keys(leads) as (keyof Lead12Sample)[]).forEach((lead) => {
       const proj = LEAD_PROJECTION[lead];
       let val = lead === 'V1' ? rawV1 : rawII * proj.r;
 
-      // Authentic precordial V2 progression (and un-inverted Brugada V2)
+      // Beat-locked continuous precordial V2 progression (zero fixed-phase discontinuity or phantom dropped-beat R!)
       if (
         lead === 'V2' &&
         state.rhythm !== 'vfib_coarse' &&
         state.rhythm !== 'vfib_fine' &&
-        state.rhythm !== 'asystole'
+        (state.rhythm !== 'asystole' || tcpCap)
       ) {
-        if (state.rhythm === 'brugada') {
+        if (state.rhythm === 'brugada' && !tcpCap) {
           val = rawV1 * 0.92;
-        } else if (state.rhythm === 'paced_biv') {
+        } else if (state.rhythm === 'paced_biv' && !tcpCap) {
           val = rawV1 * 0.85;
-        } else if (phase < 0.42) {
-          val = -0.35 * rawII + 0.48 * gauss(phase, 0.31, 0.016);
+        } else if (!beatDropped && effectiveK < 8.4) {
+          // Smooth C∞ precordial V2 progression: rS QRS morphology with preserved upright/Wellens T polarity
+          const qrsBlend = gauss(dtMs, 0, 38 * fc);
+          val = rawII * (proj.r * (1 - qrsBlend) - 0.35 * qrsBlend) + 0.48 * gauss(dtMs, -6 * fc, 11 * fc);
+        } else {
+          val = -0.35 * rawII;
         }
       }
 
-      // Wellens deeply inverted symmetric T-waves classically localize to V2–V3
-      if (state.rhythm === 'wellens' && (lead === 'V2' || lead === 'V3')) {
-        val += -0.45 * gauss(phase, 0.56, 0.055);
+      // Wellens deeply inverted symmetric T-waves classically localize to V2–V3 (beat-locked to actual QRS!)
+      if (state.rhythm === 'wellens' && !beatDropped && (lead === 'V2' || lead === 'V3')) {
+        val += -0.45 * gauss(dtMs, 232 * fc, 42 * fc);
       }
 
-      // Territory-specific STEMI elevation + reciprocal depression
-      if (Math.abs(baseStMm) > 0.1) {
+      // Territory-specific STEMI elevation + reciprocal depression applied strictly ONCE per lead
+      if (Math.abs(baseStMm) > 0.1 && !beatDropped) {
         const w = territory !== 'none' ? territoryWeights[lead] ?? 0 : lead === 'II' ? 1 : 0.35;
-        val += baseStMm * 0.1 * w * stPulse;
+        if (Math.abs(w) > 0.01) {
+          val += baseStMm * 0.1 * w * stDome;
+        }
       }
 
       leads[lead].push(val);

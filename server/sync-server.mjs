@@ -1,12 +1,14 @@
 /**
  * Al Nas VitalPulse Pro — Hardened LAN Wi-Fi / Hotspot WebSocket Room Broker & Static Server.
- * Security hardening: HTTP security headers, WebSocket payload cap (64 KB), per-socket rate limiting,
- * strict room code & state payload validation, and symlink-safe static directory containment.
+ * Security hardening: HTTP security headers, Cache-Control, WebSocket Origin validation,
+ * 64 KB payload cap, per-socket rate limiting, backpressure protection, optional instructor writeKey,
+ * strict room cap & race-free cleanup, and symlink-safe static directory containment.
  */
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 
@@ -18,10 +20,18 @@ const SERVE_DIST = process.argv.includes('--serve-dist');
 const PORT = Number(process.env.PORT || (SERVE_DIST ? 3000 : 3001));
 
 const MAX_WS_PAYLOAD_BYTES = 64 * 1024;
+const MAX_WS_BUFFERED_BYTES = 512 * 1024;
 const MAX_MESSAGES_PER_SEC = 45;
 const MAX_ROOMS = 200;
+const ROOM_IDLE_TTL_MS = 15 * 60 * 1000;
 const ALLOWED_ROLES = new Set(['studio', 'monitor', 'ventilator', 'dual_icu', 'controller']);
 const ALLOWED_OVERLAYS = new Set(['none', '12lead', 'ventilator', 'labs']);
+const EXTRA_ALLOWED_ORIGINS = new Set(
+  String(process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+);
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -31,15 +41,65 @@ const MIME_TYPES = {
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
 };
+
+const ASSET_EXTS = new Set([
+  '.js',
+  '.mjs',
+  '.css',
+  '.map',
+  '.svg',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.webp',
+  '.ico',
+  '.woff2',
+  '.json',
+  '.webmanifest',
+]);
 
 function applySecurityHeaders(res) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+}
+
+function isPrivateIpAddress(rawAddr) {
+  if (!rawAddr) return false;
+  const addr = rawAddr.replace(/^::ffff:/, '');
+  return (
+    addr === '127.0.0.1' ||
+    addr === '::1' ||
+    addr === 'localhost' ||
+    /^192\.168\./.test(addr) ||
+    /^10\./.test(addr) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(addr) ||
+    /^fe80:/i.test(addr)
+  );
+}
+
+function isAllowedWsOrigin(req) {
+  const origin = req.headers.origin;
+  if (!origin) return true; // Non-browser native/CLI WS clients
+  if (EXTRA_ALLOWED_ORIGINS.has(origin)) return true;
+  let parsed;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    return false;
+  }
+  const reqHost = String(req.headers.host || '').toLowerCase();
+  if (reqHost && parsed.host.toLowerCase() === reqHost) return true;
+  if (isPrivateIpAddress(parsed.hostname)) return true;
+  return false;
 }
 
 function getLanAddresses() {
@@ -67,16 +127,38 @@ function getLanAddresses() {
   return addresses;
 }
 
-/** Validate incoming patient state minimally at the trust boundary to prevent malformed broadcasts. */
+function safeWsSend(ws, data) {
+  if (!ws || ws.readyState !== 1) return false;
+  if (ws.bufferedAmount > MAX_WS_BUFFERED_BYTES) return false;
+  try {
+    ws.send(typeof data === 'string' ? data : JSON.stringify(data));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Validate incoming patient state strictly at the trust boundary to prevent malformed broadcasts. */
 function isValidPatientState(candidate) {
   if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return false;
-  if (typeof candidate.rhythm !== 'string' || candidate.rhythm.length > 40) return false;
+  if (typeof candidate.rhythm !== 'string' || candidate.rhythm.length === 0 || candidate.rhythm.length > 40) return false;
   if (typeof candidate.hr !== 'number' || !Number.isFinite(candidate.hr) || candidate.hr < 0 || candidate.hr > 500) {
     return false;
   }
-  if (typeof candidate.sbp !== 'number' || typeof candidate.dbp !== 'number') return false;
-  if (!candidate.sensors || typeof candidate.sensors !== 'object') return false;
-  if (!candidate.morphology || typeof candidate.morphology !== 'object') return false;
+  if (
+    typeof candidate.sbp !== 'number' ||
+    !Number.isFinite(candidate.sbp) ||
+    candidate.sbp < 0 ||
+    candidate.sbp > 350 ||
+    typeof candidate.dbp !== 'number' ||
+    !Number.isFinite(candidate.dbp) ||
+    candidate.dbp < 0 ||
+    candidate.dbp > 250
+  ) {
+    return false;
+  }
+  if (!candidate.sensors || typeof candidate.sensors !== 'object' || Array.isArray(candidate.sensors)) return false;
+  if (!candidate.morphology || typeof candidate.morphology !== 'object' || Array.isArray(candidate.morphology)) return false;
   if (candidate.remoteOverlay !== undefined && !ALLOWED_OVERLAYS.has(candidate.remoteOverlay)) return false;
   if (candidate.remoteCue !== undefined && (typeof candidate.remoteCue !== 'string' || candidate.remoteCue.length > 200)) {
     return false;
@@ -95,12 +177,15 @@ function getOrCreateRoom(code) {
 
   if (!rooms.has(normalized)) {
     if (rooms.size >= MAX_ROOMS) {
-      // Evict oldest empty room before accepting a new one
       for (const [k, r] of rooms.entries()) {
         if (r.clients.size === 0) {
+          if (r.cleanupTimer) clearTimeout(r.cleanupTimer);
           rooms.delete(k);
-          break;
+          if (rooms.size < MAX_ROOMS) break;
         }
+      }
+      if (rooms.size >= MAX_ROOMS) {
+        return null;
       }
     }
     rooms.set(normalized, {
@@ -108,9 +193,16 @@ function getOrCreateRoom(code) {
       state: null,
       clients: new Set(),
       updatedAt: Date.now(),
+      cleanupTimer: null,
+      writeKey: null,
     });
   }
-  return rooms.get(normalized);
+  const room = rooms.get(normalized);
+  if (room && room.cleanupTimer) {
+    clearTimeout(room.cleanupTimer);
+    room.cleanupTimer = null;
+  }
+  return room;
 }
 
 function getRoomRoster(room) {
@@ -141,38 +233,116 @@ function getRoomRoster(room) {
 function broadcast(room, payload, excludeWs = null) {
   const raw = JSON.stringify(payload);
   for (const client of room.clients) {
-    if (client !== excludeWs && client.readyState === 1) {
-      client.send(raw);
+    if (client !== excludeWs) {
+      safeWsSend(client, raw);
     }
   }
 }
 
-function serveStaticFile(req, res) {
-  const rawPath = (req.url || '/').split('?')[0];
-  const safeRelative = rawPath === '/' ? 'index.html' : rawPath.replace(/^\/+/, '');
-  const resolved = path.resolve(DIST_DIR, safeRelative);
-
-  // Strict containment check (requires resolved path to sit inside DIST_DIR)
-  const distPrefix = DIST_DIR.endsWith(path.sep) ? DIST_DIR : `${DIST_DIR}${path.sep}`;
-  if (resolved !== DIST_DIR && !resolved.startsWith(distPrefix)) {
-    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end('Forbidden');
+function serveStaticFile(req, res, pathname) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Method Not Allowed');
     return;
   }
 
-  let filePath = resolved;
-  if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-    filePath = path.join(DIST_DIR, 'index.html');
+  let decoded;
+  try {
+    decoded = decodeURIComponent(pathname || '/');
+  } catch {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Bad Request');
+    return;
   }
-  if (!fs.existsSync(filePath)) {
+  if (decoded.includes('\0')) {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Bad Request');
+    return;
+  }
+
+  let realDist;
+  try {
+    realDist = fs.realpathSync(DIST_DIR);
+  } catch {
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('Build not found. Run "npm run build" first.');
     return;
   }
 
-  const ext = path.extname(filePath).toLowerCase();
-  res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
-  fs.createReadStream(filePath).pipe(res);
+  const safeRelative = decoded === '/' ? 'index.html' : decoded.replace(/^\/+/, '');
+  const resolved = path.resolve(realDist, safeRelative);
+  const distPrefix = realDist.endsWith(path.sep) ? realDist : `${realDist}${path.sep}`;
+  if (resolved !== realDist && !resolved.startsWith(distPrefix)) {
+    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Forbidden');
+    return;
+  }
+
+  const requestedExt = path.extname(safeRelative).toLowerCase();
+  const isStaticAssetRequest = safeRelative.startsWith('assets/') || ASSET_EXTS.has(requestedExt);
+
+  let filePath = resolved;
+  const existsAsFile = (() => {
+    try {
+      return fs.existsSync(filePath) && fs.statSync(filePath).isFile();
+    } catch {
+      return false;
+    }
+  })();
+
+  if (!existsAsFile) {
+    if (isStaticAssetRequest) {
+      res.writeHead(404, {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Cache-Control': 'no-store',
+      });
+      res.end('Asset not found');
+      return;
+    }
+    filePath = path.join(realDist, 'index.html');
+  }
+
+  let realFilePath;
+  try {
+    realFilePath = fs.realpathSync(filePath);
+  } catch {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Build not found. Run "npm run build" first.');
+    return;
+  }
+
+  if (realFilePath !== realDist && !realFilePath.startsWith(distPrefix)) {
+    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Forbidden');
+    return;
+  }
+
+  const ext = path.extname(realFilePath).toLowerCase();
+  const relServed = path.relative(realDist, realFilePath).replace(/\\/g, '/');
+  const cacheControl = relServed.startsWith('assets/')
+    ? 'public, max-age=31536000, immutable'
+    : 'no-cache, must-revalidate';
+
+  res.writeHead(200, {
+    'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+    'Cache-Control': cacheControl,
+  });
+
+  if (req.method === 'HEAD') {
+    res.end();
+    return;
+  }
+
+  const stream = fs.createReadStream(realFilePath);
+  stream.on('error', () => {
+    if (!res.headersSent) {
+      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+    }
+    if (!res.writableEnded) {
+      res.end('Internal File Read Error');
+    }
+  });
+  stream.pipe(res);
 }
 
 const server = http.createServer((req, res) => {
@@ -184,12 +354,23 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+  let reqUrl;
+  try {
+    reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+  } catch {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Bad Request');
+    return;
+  }
 
   if (reqUrl.pathname === '/api/network-info') {
-    const lan = getLanAddresses();
+    const isPrivateCaller = isPrivateIpAddress(req.socket?.remoteAddress || '');
+    const lan = isPrivateCaller ? getLanAddresses() : [];
     const frontendPort = SERVE_DIST ? PORT : 5173;
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.writeHead(200, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+    });
     res.end(
       JSON.stringify({
         ok: true,
@@ -205,13 +386,16 @@ const server = http.createServer((req, res) => {
   }
 
   if (reqUrl.pathname === '/api/health') {
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.writeHead(200, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+    });
     res.end(JSON.stringify({ ok: true, rooms: rooms.size, uptimeSec: Math.floor(process.uptime()) }));
     return;
   }
 
   if (SERVE_DIST) {
-    serveStaticFile(req, res);
+    serveStaticFile(req, res, reqUrl.pathname);
     return;
   }
 
@@ -223,22 +407,37 @@ const wss = new WebSocketServer({
   server,
   path: '/ws',
   maxPayload: MAX_WS_PAYLOAD_BYTES,
+  verifyClient: ({ req }, done) => {
+    if (!isAllowedWsOrigin(req)) {
+      done(false, 403, 'Origin not allowed');
+      return;
+    }
+    done(true);
+  },
 });
 
 wss.on('connection', (ws) => {
   ws.vpRoom = null;
   ws.vpRole = 'studio';
-  ws.vpClientId = Math.random().toString(36).slice(2, 10);
+  ws.vpWriteKey = null;
+  ws.vpClientId = crypto.randomBytes(6).toString('hex');
   ws.vpMsgWindowStart = Date.now();
   ws.vpMsgCount = 0;
   ws.isAlive = true;
+
+  ws.on('error', () => {
+    try {
+      ws.terminate();
+    } catch {
+      // ignore
+    }
+  });
 
   ws.on('pong', () => {
     ws.isAlive = true;
   });
 
   ws.on('message', (rawBuf) => {
-    // Simple token-bucket rate limiter against message flooding
     const now = Date.now();
     if (now - ws.vpMsgWindowStart >= 1000) {
       ws.vpMsgWindowStart = now;
@@ -256,7 +455,7 @@ wss.on('connection', (ws) => {
     if (!msg || typeof msg !== 'object') return;
 
     if (msg.type === 'ping') {
-      ws.send(JSON.stringify({ type: 'pong', ts: now }));
+      safeWsSend(ws, { type: 'pong', ts: now });
       return;
     }
 
@@ -266,25 +465,38 @@ wss.on('connection', (ws) => {
         broadcast(ws.vpRoom, { type: 'roster', roster: getRoomRoster(ws.vpRoom) });
       }
       const room = getOrCreateRoom(msg.roomCode);
+      if (!room) {
+        safeWsSend(ws, { type: 'error', code: 'ROOM_CAPACITY', message: 'Maximum active room capacity reached.' });
+        return;
+      }
+      const cleanWriteKey =
+        typeof msg.writeKey === 'string' && /^[A-Za-z0-9_-]{6,32}$/.test(msg.writeKey) ? msg.writeKey : null;
+      if (cleanWriteKey && !room.writeKey && room.clients.size === 0) {
+        room.writeKey = cleanWriteKey;
+      }
+
       ws.vpRoom = room;
       ws.vpRole = ALLOWED_ROLES.has(msg.role) ? msg.role : 'studio';
+      ws.vpWriteKey = cleanWriteKey;
       room.clients.add(ws);
+      room.updatedAt = now;
 
       const roster = getRoomRoster(room);
-      ws.send(
-        JSON.stringify({
-          type: 'joined',
-          clientId: ws.vpClientId,
-          roomCode: room.code,
-          state: room.state,
-          roster,
-        })
-      );
+      safeWsSend(ws, {
+        type: 'joined',
+        clientId: ws.vpClientId,
+        roomCode: room.code,
+        state: room.state,
+        roster,
+      });
       broadcast(room, { type: 'roster', roster }, ws);
       return;
     }
 
     if (!ws.vpRoom) return;
+
+    const authorizedToWrite = !ws.vpRoom.writeKey || ws.vpWriteKey === ws.vpRoom.writeKey;
+    if (!authorizedToWrite) return;
 
     if (msg.type === 'state_update' && isValidPatientState(msg.state)) {
       const transitionSec =
@@ -310,13 +522,19 @@ wss.on('connection', (ws) => {
       return;
     }
 
-    if (msg.type === 'action_event' && typeof msg.action === 'string' && msg.action.length <= 40) {
+    if (msg.type === 'action_event' && typeof msg.action === 'string' && msg.action.length > 0 && msg.action.length <= 40) {
+      let safePayload = null;
+      if (typeof msg.payload === 'number' && Number.isFinite(msg.payload)) {
+        safePayload = msg.payload;
+      } else if (typeof msg.payload === 'string') {
+        safePayload = msg.payload.slice(0, 200);
+      }
       broadcast(
         ws.vpRoom,
         {
           type: 'action_event',
           action: msg.action,
-          payload: typeof msg.payload === 'string' || typeof msg.payload === 'number' ? msg.payload : null,
+          payload: safePayload,
           senderId: ws.vpClientId,
           senderRole: ws.vpRole,
         },
@@ -328,14 +546,16 @@ wss.on('connection', (ws) => {
 
   ws.on('close', () => {
     const room = ws.vpRoom;
+    ws.vpRoom = null;
     if (!room) return;
     room.clients.delete(ws);
     if (room.clients.size === 0) {
-      setTimeout(() => {
-        if (room.clients.size === 0 && Date.now() - room.updatedAt > 15 * 60 * 1000) {
+      if (room.cleanupTimer) clearTimeout(room.cleanupTimer);
+      room.cleanupTimer = setTimeout(() => {
+        if (rooms.get(room.code) === room && room.clients.size === 0 && Date.now() - room.updatedAt >= ROOM_IDLE_TTL_MS - 1000) {
           rooms.delete(room.code);
         }
-      }, 15 * 60 * 1000);
+      }, ROOM_IDLE_TTL_MS);
     } else {
       broadcast(room, { type: 'roster', roster: getRoomRoster(room) });
     }
@@ -346,11 +566,19 @@ wss.on('connection', (ws) => {
 const heartbeatTimer = setInterval(() => {
   for (const ws of wss.clients) {
     if (ws.isAlive === false) {
-      ws.terminate();
+      try {
+        ws.terminate();
+      } catch {
+        // ignore
+      }
       continue;
     }
     ws.isAlive = false;
-    ws.ping();
+    try {
+      ws.ping();
+    } catch {
+      // ignore
+    }
   }
 }, 25_000);
 

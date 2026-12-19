@@ -20,6 +20,8 @@ interface DragerScalarsCanvasProps {
   showCo2?: boolean;
   frozen?: boolean;
   audioActive?: boolean;
+  /** Preview instances set silent=true so they never disturb or silence primary workstation breath audio. */
+  silent?: boolean;
   compact?: boolean;
 }
 
@@ -42,6 +44,7 @@ export const DragerScalarsCanvas: React.FC<DragerScalarsCanvasProps> = ({
   showCo2 = true,
   frozen = false,
   audioActive = false,
+  silent = false,
   compact = false,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -58,6 +61,7 @@ export const DragerScalarsCanvas: React.FC<DragerScalarsCanvasProps> = ({
     showCo2,
     frozen,
     audioActive,
+    silent,
     compact,
   });
   propsRef.current = {
@@ -71,8 +75,10 @@ export const DragerScalarsCanvas: React.FC<DragerScalarsCanvasProps> = ({
     showCo2,
     frozen,
     audioActive,
+    silent,
     compact,
   };
+  const redrawRef = useRef<() => void>(() => {});
 
   // Ring buffers stored in refs so Freeze + Caliper reads exact frozen points
   const cols = 480;
@@ -93,7 +99,8 @@ export const DragerScalarsCanvas: React.FC<DragerScalarsCanvasProps> = ({
       setCaliper(null);
       caliperXPctRef.current = null;
     }
-  }, [frozen]);
+    redrawRef.current();
+  }, [frozen, skin, isDarkTheme, showCo2, compact]);
 
   // Observe container resize for razor-sharp DPR rendering
   useEffect(() => {
@@ -194,15 +201,16 @@ export const DragerScalarsCanvas: React.FC<DragerScalarsCanvasProps> = ({
         }
 
         if (steps > 0) {
-          // Drive zero-allocation pink-filtered Dräger pneumatic & HFO audio (profile-normalized!)
-          dragerAudio.updatePneumaticFlow(latestFlow, {
-            active: cur.audioActive,
-            profile: cur.profile,
-            pathology: cur.vent.pathology,
-            isHfo: cur.vent.mode === 'PC-HFO',
-            hfoFreqHz: cur.vent.hfoFreqHz,
-            leakPercent: cur.vent.leakPercent,
-          });
+          if (!cur.silent) {
+            dragerAudio.updatePneumaticFlow(latestFlow, {
+              active: cur.audioActive,
+              profile: cur.profile,
+              pathology: cur.vent.pathology,
+              isHfo: cur.vent.mode === 'PC-HFO',
+              hfoFreqHz: cur.vent.hfoFreqHz,
+              leakPercent: cur.vent.leakPercent,
+            });
+          }
 
           for (let g = 1; g <= 10; g++) {
             const idx = (buf.cursor + g) % cols;
@@ -213,7 +221,7 @@ export const DragerScalarsCanvas: React.FC<DragerScalarsCanvasProps> = ({
             buf.spon[idx] = 0;
           }
         }
-      } else {
+      } else if (!cur.silent) {
         dragerAudio.silencePneumatic();
       }
 
@@ -529,13 +537,27 @@ export const DragerScalarsCanvas: React.FC<DragerScalarsCanvasProps> = ({
         ctx.setLineDash([]);
       }
 
-      animId = window.requestAnimationFrame(draw);
+      if (!cur.frozen) {
+        animId = window.requestAnimationFrame(draw);
+      } else {
+        animId = 0;
+      }
+    };
+
+    redrawRef.current = () => {
+      if (animId === 0) {
+        lastTs = performance.now();
+        animId = window.requestAnimationFrame(draw);
+      }
     };
 
     animId = window.requestAnimationFrame(draw);
     return () => {
-      window.cancelAnimationFrame(animId);
-      dragerAudio.silencePneumatic();
+      if (animId !== 0) window.cancelAnimationFrame(animId);
+      redrawRef.current = () => {};
+      if (!propsRef.current.silent) {
+        dragerAudio.silencePneumatic();
+      }
     };
   }, []);
 
@@ -558,7 +580,10 @@ export const DragerScalarsCanvas: React.FC<DragerScalarsCanvasProps> = ({
         co2: Math.round(buf.c[idx]),
       });
     }
+    redrawRef.current();
   };
+
+  const useDarkBadge = skin === 'classic_blue' || (skin === 'v800_white_blue' && isDarkTheme);
 
   return (
     <div
@@ -573,10 +598,16 @@ export const DragerScalarsCanvas: React.FC<DragerScalarsCanvasProps> = ({
 
       {/* Freeze Caliper Live Readout Pill */}
       {frozen && (
-        <div className="pointer-events-none absolute top-2 right-3 flex items-center gap-2 rounded-md border border-[#E97600] bg-[#FFF8EC]/95 px-2.5 py-1 text-[12px] font-bold text-[#7C3A00]">
+        <div
+          className={`pointer-events-none absolute top-2 right-3 flex items-center gap-2 rounded-md border px-2.5 py-1 text-[12px] font-bold ${
+            useDarkBadge
+              ? 'border-[#FA9E00] bg-[#0B2035]/95 text-[#FEF08A]'
+              : 'border-[#B04E00] bg-[#FFF8EC]/95 text-[#7C3A00]'
+          }`}
+        >
           <span>FROZEN · Drag Caliper</span>
           {caliper && (
-            <span className="vp-num border-l border-[#E97600]/40 pl-2">
+            <span className="vp-num border-l border-current/35 pl-2">
               Paw {caliper.paw} · Flow {caliper.flow} · Vol {caliper.vol} mL
             </span>
           )}

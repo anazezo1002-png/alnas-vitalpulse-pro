@@ -1,27 +1,25 @@
 /**
  * Clinical Web Audio Synthesizer & Independent Per-Channel Audio Mixer (Zero External Assets):
- * - Async AudioContext auto-unlock with resume listeners (eliminates silent first-click drops!)
- * - Independent per-channel mute controls (HR/SpO2 Beep, Auto-Mute HR during CPR, Cardiac Alarms,
- *   CPR Metronome, Defib/Pacer/NIBP SFX, Dräger M.V. Breath, Dräger Alarms, Dräger Clicks, Stethoscope)
- * - Authentic Philips IntelliVue SpO2-pitched QRS beep
- * - Authentic IEC 60601-1-8 Annex F Cardiovascular Alarm melodies with proper sustain plateaus
- * - Defibrillator capacitor charge whine + pulsing Charged-Ready tone + relay shock discharge
- * - Percussive AHA 110 BPM CPR compression metronome (clearly distinct from HR beep!)
- * - Pink-noise realistic Heart & Lung Auscultation stethoscope generator
+ * - Race-free async AudioContext unlock (single in-flight resume guard, zero resume storms!)
+ * - Non-creating peekSharedContext() so muted renderers never trigger autoplay violations
+ * - Zero-volume safe envelopes (never passes 0 into exponentialRampToValueAtTime)
+ * - Independent per-channel mute controls + idempotent alarm/CPR loops
+ * - Authentic Philips IntelliVue SpO2-pitched QRS beep, IEC 60601-1-8 Cardiovascular alarms,
+ *   Defibrillator charge/ready/shock, AHA 110 BPM CPR metronome, and Pink-noise Auscultation
  */
 import type { HeartSoundId, LungSoundId } from '../types/monitor';
 
 export interface AudioMixerSettings {
-  masterVolume: number;         // 0..1
-  qrsBeep: boolean;             // HR / SpO2 pulse beep
+  masterVolume: number;          // 0..1
+  qrsBeep: boolean;              // HR / SpO2 pulse beep
   autoMuteQrsDuringCpr: boolean; // Automatically mute HR beep when CPR metronome is active
-  cardiacAlarms: boolean;       // Cardiac Monitor IEC alarms
-  cprMetronome: boolean;        // AHA 110 BPM CPR compression metronome
-  defibAndNibp: boolean;        // Defib Charge/Ready/Shock, Pacer tick, NIBP cuff
-  ventBreath: boolean;          // Dräger M.V. pneumatic airflow, HFO hum, leak/disconnect hiss
-  ventAlarms: boolean;          // Dräger M.V. IEC 60601-1-8 Ventilation alarms
-  ventClicks: boolean;          // Dräger rotary knob detent & confirm chime
-  auscultation: boolean;        // Heart & Lung stethoscope auscultation
+  cardiacAlarms: boolean;        // Cardiac Monitor IEC alarms
+  cprMetronome: boolean;         // AHA 110 BPM CPR compression metronome
+  defibAndNibp: boolean;         // Defib Charge/Ready/Shock, Pacer tick, NIBP cuff
+  ventBreath: boolean;           // Dräger M.V. pneumatic airflow, HFO hum, leak/disconnect hiss
+  ventAlarms: boolean;           // Dräger M.V. IEC 60601-1-8 Ventilation alarms
+  ventClicks: boolean;           // Dräger rotary knob detent & confirm chime
+  auscultation: boolean;         // Heart & Lung stethoscope auscultation
 }
 
 export const DEFAULT_AUDIO_MIXER: AudioMixerSettings = {
@@ -44,6 +42,8 @@ export const IEC_CARDIAC_FREQS = {
   G5: 783.99,
   C6: 1046.5,
 } as const;
+
+const MIN_EXP_GAIN = 0.0002;
 
 /** Generate smooth 1/f Pink Noise (Voss-McCartney approximation) for natural breathing & murmurs. */
 export function createPinkNoiseBuffer(ctx: AudioContext, durationSec: number): AudioBuffer {
@@ -73,6 +73,7 @@ export function createPinkNoiseBuffer(ctx: AudioContext, durationSec: number): A
 
 class ClinicalAudioEngine {
   private ctx: AudioContext | null = null;
+  private resumePending = false;
   private enabled = false;
   private mixer: AudioMixerSettings = { ...DEFAULT_AUDIO_MIXER };
   private mixerListeners = new Set<(m: AudioMixerSettings) => void>();
@@ -88,6 +89,12 @@ class ClinicalAudioEngine {
 
   private defibReadyTimer: number | null = null;
   private activeAuscultationStop: (() => void) | null = null;
+  private auscultationToken = 0;
+
+  /** Returns existing AudioContext WITHOUT instantiating or resuming (safe when muted). */
+  public peekSharedContext(): AudioContext | null {
+    return this.ctx;
+  }
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -98,18 +105,50 @@ class ClinicalAudioEngine {
     if (!this.ctx) {
       this.ctx = new AudioCtx();
     }
-    if (this.ctx.state === 'suspended') {
-      void this.ctx.resume().then(() => {
-        this.onContextResumed();
-      });
+    if (this.ctx.state === 'suspended' && !this.resumePending) {
+      this.resumePending = true;
+      void this.ctx
+        .resume()
+        .then(() => {
+          this.onContextResumed();
+        })
+        .catch(() => {
+          // Ignore browser autoplay block until user gesture
+        })
+        .finally(() => {
+          this.resumePending = false;
+        });
     }
     return this.ctx;
   }
 
+  /** Run a short explicit UI test sound once AudioContext finishes resuming (within 1.5s). */
+  public runWhenUnlocked(fn: (ctx: AudioContext) => void): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    if (ctx.state === 'running') {
+      fn(ctx);
+      return;
+    }
+    const startedAt = performance.now();
+    void ctx
+      .resume()
+      .then(() => {
+        if (performance.now() - startedAt <= 1500 && ctx.state === 'running') {
+          fn(ctx);
+        }
+      })
+      .catch(() => {});
+  }
+
   private onContextResumed(): void {
-    // Wake any pending cardiac alarms & CPR metronome that queued while AudioContext was resuming
     if (this.enabled) {
-      if (this.activeAlarmSeverity !== 'none' && !this.activeAlarmMuted && this.mixer.cardiacAlarms) {
+      if (
+        this.activeAlarmSeverity !== 'none' &&
+        !this.activeAlarmMuted &&
+        this.mixer.cardiacAlarms &&
+        this.alarmTimer === null
+      ) {
         this.restartAlarmLoopInternal();
       }
       if (this.cprWanted && this.mixer.cprMetronome && this.metronomeTimer === null) {
@@ -148,26 +187,32 @@ class ClinicalAudioEngine {
   }
 
   public updateMixer(patch: Partial<AudioMixerSettings>): void {
+    const prev = this.mixer;
     const next: AudioMixerSettings = {
-      ...this.mixer,
+      ...prev,
       ...patch,
       masterVolume:
         patch.masterVolume !== undefined
           ? Math.max(0, Math.min(1, patch.masterVolume))
-          : this.mixer.masterVolume,
+          : prev.masterVolume,
     };
     this.mixer = next;
 
-    // Apply live channel changes immediately
+    // Only start/stop loops on actual channel transitions (never restart alarms on volume slider drag!)
     if (!next.cardiacAlarms) {
       this.stopAlarmLoop(false);
-    } else if (this.enabled && this.activeAlarmSeverity !== 'none' && !this.activeAlarmMuted) {
+    } else if (
+      (!prev.cardiacAlarms || this.alarmTimer === null) &&
+      this.enabled &&
+      this.activeAlarmSeverity !== 'none' &&
+      !this.activeAlarmMuted
+    ) {
       this.restartAlarmLoopInternal();
     }
 
     if (!next.cprMetronome) {
       this.stopCprMetronome(false);
-    } else if (this.enabled && this.cprWanted) {
+    } else if ((!prev.cprMetronome || this.metronomeTimer === null) && this.enabled && this.cprWanted) {
       this.startCprMetronomeInternal();
     }
 
@@ -190,12 +235,10 @@ class ClinicalAudioEngine {
     return true;
   }
 
-  /** True whenever the user has turned master audio ON (does NOT fail while AudioContext is resuming!). */
   public isEnabled(): boolean {
     return this.enabled;
   }
 
-  /** True when AudioContext is unlocked and ready to produce sound immediately. */
   public isRunning(): boolean {
     return this.enabled && this.ctx !== null && this.ctx.state === 'running';
   }
@@ -203,10 +246,15 @@ class ClinicalAudioEngine {
   public setEnabled(on: boolean): void {
     if (on) {
       this.activate();
-      if (this.activeAlarmSeverity !== 'none' && !this.activeAlarmMuted && this.mixer.cardiacAlarms) {
+      if (
+        this.activeAlarmSeverity !== 'none' &&
+        !this.activeAlarmMuted &&
+        this.mixer.cardiacAlarms &&
+        this.alarmTimer === null
+      ) {
         this.restartAlarmLoopInternal();
       }
-      if (this.cprWanted && this.mixer.cprMetronome) {
+      if (this.cprWanted && this.mixer.cprMetronome && this.metronomeTimer === null) {
         this.startCprMetronomeInternal();
       }
     } else {
@@ -222,13 +270,9 @@ class ClinicalAudioEngine {
     this.updateMixer({ masterVolume: v });
   }
 
-  /**
-   * SpO2-pitched QRS pulse tone (Philips IntelliVue acoustic curve):
-   * - Respects independent qrsBeep toggle
-   * - Automatically yields to CPR metronome when autoMuteQrsDuringCpr is enabled so beats never clash!
-   */
+  /** SpO2-pitched QRS pulse tone (Philips IntelliVue acoustic curve). */
   public playQrsBeep(spo2: number, hasPulsatileSpo2: boolean, cprActive = false): void {
-    if (!this.enabled || !this.mixer.qrsBeep) return;
+    if (!this.enabled || !this.mixer.qrsBeep || this.mixer.masterVolume <= 0.001) return;
     if (cprActive && this.mixer.autoMuteQrsDuringCpr) return;
 
     const ctx = this.ensureContext();
@@ -237,17 +281,17 @@ class ClinicalAudioEngine {
     const now = ctx.currentTime;
     const freqHz = hasPulsatileSpo2
       ? 662 * Math.pow(0.985, 100 - Math.max(55, Math.min(100, spo2)))
-      : 520; // Neutral ECG tone when SpO2 sensor off or pulseless PEA
+      : 520;
 
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sine';
     osc.frequency.setValueAtTime(freqHz, now);
 
-    const vol = 0.20 * this.mixer.masterVolume;
+    const vol = Math.max(MIN_EXP_GAIN, 0.20 * this.mixer.masterVolume);
     gain.gain.setValueAtTime(0.0001, now);
     gain.gain.linearRampToValueAtTime(vol, now + 0.006);
-    gain.gain.setValueAtTime(vol * 0.92, now + 0.048);
+    gain.gain.setValueAtTime(Math.max(MIN_EXP_GAIN, vol * 0.92), now + 0.048);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.075);
 
     osc.connect(gain);
@@ -256,9 +300,20 @@ class ClinicalAudioEngine {
     osc.stop(now + 0.085);
   }
 
+  /** Explicit Speaker Test QRS beep (awaits resume so first click always sounds!). */
+  public playTestQrsBeep(spo2 = 98): void {
+    if (this.mixer.masterVolume <= 0.001) return;
+    this.activate();
+    this.runWhenUnlocked(() => {
+      const prev = this.mixer.qrsBeep;
+      if (!prev) this.updateMixer({ qrsBeep: true });
+      this.playQrsBeep(spo2, true, false);
+    });
+  }
+
   /** Subtle crisp electrical tick when Transcutaneous Pacer emits a spike. */
   public playPacerTick(): void {
-    if (!this.enabled || !this.mixer.defibAndNibp) return;
+    if (!this.enabled || !this.mixer.defibAndNibp || this.mixer.masterVolume <= 0.001) return;
     const ctx = this.ensureContext();
     if (!ctx || ctx.state !== 'running') return;
 
@@ -268,7 +323,7 @@ class ClinicalAudioEngine {
     osc.type = 'triangle';
     osc.frequency.setValueAtTime(1750, now);
     osc.frequency.exponentialRampToValueAtTime(980, now + 0.012);
-    gain.gain.setValueAtTime(0.055 * this.mixer.masterVolume, now);
+    gain.gain.setValueAtTime(Math.max(MIN_EXP_GAIN, 0.055 * this.mixer.masterVolume), now);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.015);
     osc.connect(gain);
     gain.connect(ctx.destination);
@@ -276,8 +331,13 @@ class ClinicalAudioEngine {
     osc.stop(now + 0.02);
   }
 
-  /** Play IEC 60601-1-8 Cardiovascular alarm melody (High = urgent ascending 5-note; Medium = 3-note). */
+  /** Play IEC 60601-1-8 Cardiovascular alarm melody (idempotent when severity & mute unchanged). */
   public syncAlarmLoop(severity: 'none' | 'medium' | 'high', muted: boolean): void {
+    const unchanged =
+      this.activeAlarmSeverity === severity &&
+      this.activeAlarmMuted === muted &&
+      this.alarmTimer !== null;
+
     this.activeAlarmSeverity = severity;
     this.activeAlarmMuted = muted;
 
@@ -285,6 +345,7 @@ class ClinicalAudioEngine {
       this.stopAlarmLoop(false);
       return;
     }
+    if (unchanged) return;
     this.restartAlarmLoopInternal();
   }
 
@@ -295,6 +356,7 @@ class ClinicalAudioEngine {
 
     const trigger = () => {
       if (!this.enabled || this.activeAlarmMuted || !this.mixer.cardiacAlarms) return;
+      if (this.mixer.masterVolume <= 0.001) return;
       const ctx = this.ensureContext();
       if (!ctx || ctx.state !== 'running') return;
       const now = ctx.currentTime;
@@ -317,13 +379,12 @@ class ClinicalAudioEngine {
       const basePeak = (severity === 'high' ? 0.17 : 0.12) * this.mixer.masterVolume;
 
       for (const n of notes) {
-        // Warm 2-harmonic clinical tone with proper IEC sustain plateau (rise -> hold -> release)
         [1.0, 2.0].forEach((mult, idx) => {
           const osc = ctx.createOscillator();
           const gain = ctx.createGain();
           osc.type = 'sine';
           osc.frequency.setValueAtTime(n.f * mult, now + n.t);
-          const peak = Math.max(0.0002, basePeak * (idx === 0 ? 1.0 : 0.32));
+          const peak = Math.max(MIN_EXP_GAIN, basePeak * (idx === 0 ? 1.0 : 0.32));
           const sustainEnd = Math.max(n.t + 0.02, n.t + n.d - 0.018);
 
           gain.gain.setValueAtTime(0.0001, now + n.t);
@@ -353,14 +414,17 @@ class ClinicalAudioEngine {
     }
   }
 
-  /** Realistic Defibrillator capacitor rising whine (1.65s) followed by Ready-to-Shock alert tone. */
+  /** Realistic Defibrillator capacitor rising whine (1.65s). */
   public playDefibCharge(): void {
     this.stopDefibReadyTone();
-    if (!this.enabled || !this.mixer.defibAndNibp) return;
+    if (!this.enabled || !this.mixer.defibAndNibp || this.mixer.masterVolume <= 0.001) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
+    const queuedAt = performance.now();
 
     const run = () => {
+      if (!this.enabled || !this.mixer.defibAndNibp || this.mixer.masterVolume <= 0.001) return;
+      if (performance.now() - queuedAt > 450) return;
       const now = ctx.currentTime;
       const osc = ctx.createOscillator();
       const filter = ctx.createBiquadFilter();
@@ -374,8 +438,8 @@ class ClinicalAudioEngine {
       filter.frequency.setValueAtTime(3200, now);
 
       gain.gain.setValueAtTime(0.001, now);
-      gain.gain.linearRampToValueAtTime(0.12 * this.mixer.masterVolume, now + 0.08);
-      gain.gain.setValueAtTime(0.14 * this.mixer.masterVolume, now + 1.56);
+      gain.gain.linearRampToValueAtTime(Math.max(MIN_EXP_GAIN, 0.12 * this.mixer.masterVolume), now + 0.08);
+      gain.gain.setValueAtTime(Math.max(MIN_EXP_GAIN, 0.14 * this.mixer.masterVolume), now + 1.56);
       gain.gain.exponentialRampToValueAtTime(0.001, now + 1.68);
 
       osc.connect(filter);
@@ -386,18 +450,19 @@ class ClinicalAudioEngine {
     };
 
     if (ctx.state === 'running') run();
-    else void ctx.resume().then(run);
+    else void ctx.resume().then(run).catch(() => {});
   }
 
   /** Distinctive pulsing hospital "CHARGED / CLEAR PATIENT" ready tone until Shock or disarm. */
   public startDefibReadyTone(): void {
-    this.stopDefibReadyTone();
+    if (this.defibReadyTimer !== null) return;
     if (!this.enabled || !this.mixer.defibAndNibp) return;
     const pulse = () => {
       if (!this.enabled || !this.mixer.defibAndNibp) {
         this.stopDefibReadyTone();
         return;
       }
+      if (this.mixer.masterVolume <= 0.001) return;
       const ctx = this.ensureContext();
       if (!ctx || ctx.state !== 'running') return;
       const now = ctx.currentTime;
@@ -405,7 +470,7 @@ class ClinicalAudioEngine {
       const gain = ctx.createGain();
       osc.type = 'sine';
       osc.frequency.setValueAtTime(2150, now);
-      const peak = 0.11 * this.mixer.masterVolume;
+      const peak = Math.max(MIN_EXP_GAIN, 0.11 * this.mixer.masterVolume);
       gain.gain.setValueAtTime(0.0001, now);
       gain.gain.linearRampToValueAtTime(peak, now + 0.008);
       gain.gain.setValueAtTime(peak, now + 0.14);
@@ -429,30 +494,32 @@ class ClinicalAudioEngine {
   /** Crisp Defib Shock discharge relay snap + low-end biphasic thump. */
   public playDefibShock(): void {
     this.stopDefibReadyTone();
-    if (!this.enabled || !this.mixer.defibAndNibp) return;
+    if (!this.enabled || !this.mixer.defibAndNibp || this.mixer.masterVolume <= 0.001) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
+    const queuedAt = performance.now();
 
     const run = () => {
+      if (!this.enabled || !this.mixer.defibAndNibp || this.mixer.masterVolume <= 0.001) return;
+      if (performance.now() - queuedAt > 450) return;
       const now = ctx.currentTime;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'triangle';
       osc.frequency.setValueAtTime(195, now);
       osc.frequency.exponentialRampToValueAtTime(36, now + 0.16);
-      gain.gain.setValueAtTime(0.42 * this.mixer.masterVolume, now);
+      gain.gain.setValueAtTime(Math.max(MIN_EXP_GAIN, 0.42 * this.mixer.masterVolume), now);
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
       osc.connect(gain);
       gain.connect(ctx.destination);
       osc.start(now);
       osc.stop(now + 0.24);
 
-      // Crisp relay click transient
       const snap = ctx.createOscillator();
       const sGain = ctx.createGain();
       snap.type = 'square';
       snap.frequency.setValueAtTime(1400, now);
-      sGain.gain.setValueAtTime(0.14 * this.mixer.masterVolume, now);
+      sGain.gain.setValueAtTime(Math.max(MIN_EXP_GAIN, 0.14 * this.mixer.masterVolume), now);
       sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.02);
       snap.connect(sGain);
       sGain.connect(ctx.destination);
@@ -461,16 +528,19 @@ class ClinicalAudioEngine {
     };
 
     if (ctx.state === 'running') run();
-    else void ctx.resume().then(run);
+    else void ctx.resume().then(run).catch(() => {});
   }
 
   /** NIBP pneumatic cuff inflation pump + end deflation release hiss. */
   public playNibpCycle(): void {
-    if (!this.enabled || !this.mixer.defibAndNibp) return;
+    if (!this.enabled || !this.mixer.defibAndNibp || this.mixer.masterVolume <= 0.001) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
+    const queuedAt = performance.now();
 
     const run = () => {
+      if (!this.enabled || !this.mixer.defibAndNibp || this.mixer.masterVolume <= 0.001) return;
+      if (performance.now() - queuedAt > 450) return;
       const now = ctx.currentTime;
       const buf = createPinkNoiseBuffer(ctx, 1.15);
       const data = buf.getChannelData(0);
@@ -485,12 +555,12 @@ class ClinicalAudioEngine {
       const filter = ctx.createBiquadFilter();
       filter.type = 'bandpass';
       filter.frequency.setValueAtTime(240, now);
-      filter.frequency.setValueAtTime(920, now + 0.85); // Cuff valve deflation sigh
+      filter.frequency.setValueAtTime(920, now + 0.85);
       filter.Q.setValueAtTime(1.5, now);
 
       const gain = ctx.createGain();
-      gain.gain.setValueAtTime(0.32 * this.mixer.masterVolume, now);
-      gain.gain.setValueAtTime(0.24 * this.mixer.masterVolume, now + 0.85);
+      gain.gain.setValueAtTime(Math.max(MIN_EXP_GAIN, 0.32 * this.mixer.masterVolume), now);
+      gain.gain.setValueAtTime(Math.max(MIN_EXP_GAIN, 0.24 * this.mixer.masterVolume), now + 0.85);
       gain.gain.exponentialRampToValueAtTime(0.001, now + 1.14);
 
       noise.connect(filter);
@@ -500,14 +570,18 @@ class ClinicalAudioEngine {
     };
 
     if (ctx.state === 'running') run();
-    else void ctx.resume().then(run);
+    else void ctx.resume().then(run).catch(() => {});
   }
 
-  /** AHA 110 BPM CPR compression metronome (crisp percussive woodblock tick, never confused with HR beep!). */
+  /** AHA 110 BPM CPR compression metronome (idempotent). */
   public setCprMetronome(active: boolean): void {
+    const unchanged = this.cprWanted === active && (!active || this.metronomeTimer !== null);
     this.cprWanted = active;
-    this.stopCprMetronome(false);
-    if (!active || !this.enabled || !this.mixer.cprMetronome) return;
+    if (!active || !this.enabled || !this.mixer.cprMetronome) {
+      this.stopCprMetronome(false);
+      return;
+    }
+    if (unchanged) return;
     this.ensureContext();
     this.startCprMetronomeInternal();
   }
@@ -520,6 +594,7 @@ class ClinicalAudioEngine {
 
     const tick = () => {
       if (!this.enabled || !this.mixer.cprMetronome || !this.cprWanted) return;
+      if (this.mixer.masterVolume <= 0.001) return;
       const ctx = this.ensureContext();
       if (!ctx || ctx.state !== 'running') return;
 
@@ -534,7 +609,7 @@ class ClinicalAudioEngine {
       osc.frequency.setValueAtTime(fStart, now);
       osc.frequency.exponentialRampToValueAtTime(fStart * 0.55, now + 0.032);
 
-      const peak = (accent ? 0.24 : 0.17) * this.mixer.masterVolume;
+      const peak = Math.max(MIN_EXP_GAIN, (accent ? 0.24 : 0.17) * this.mixer.masterVolume);
       gain.gain.setValueAtTime(0.0001, now);
       gain.gain.linearRampToValueAtTime(peak, now + 0.003);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.038);
@@ -559,24 +634,33 @@ class ClinicalAudioEngine {
     }
   }
 
-  /**
-   * Synthesize realistic stethoscope Heart & Lung auscultation previews (~5.5 seconds).
-   * Always unlocks AudioContext on click so Listen works immediately even if global alarms are muted!
-   */
+  /** Synthesize realistic stethoscope Heart & Lung auscultation previews (~5.5s, race-safe token). */
   public playAuscultation(
     mode: 'heart' | 'lung',
     heartSound: HeartSoundId,
     lungSound: LungSoundId,
     hr: number,
-    rr: number
+    rr: number,
+    onDone?: () => void
   ): void {
     this.stopAuscultation();
-    if (!this.mixer.auscultation) return;
+    if (!this.mixer.auscultation || this.mixer.masterVolume <= 0.001) {
+      onDone?.();
+      return;
+    }
     const ctx = this.ensureContext();
-    if (!ctx) return;
+    if (!ctx) {
+      onDone?.();
+      return;
+    }
+    const token = ++this.auscultationToken;
 
     const startPlayback = () => {
-      const volScale = Math.max(0.45, this.mixer.masterVolume);
+      if (token !== this.auscultationToken || !this.mixer.auscultation || this.mixer.masterVolume <= 0.001) {
+        onDone?.();
+        return;
+      }
+      const volScale = Math.max(0.15, this.mixer.masterVolume);
 
       if (mode === 'heart') {
         const bpm = Math.max(40, Math.min(180, hr || 75));
@@ -584,28 +668,25 @@ class ClinicalAudioEngine {
         let count = 0;
 
         const beat = () => {
-          if (count++ >= 7) {
+          if (token !== this.auscultationToken || count++ >= 7) {
             this.stopAuscultation();
+            onDone?.();
             return;
           }
           const now = ctx.currentTime;
           const isMuffled = heartSound === 'muffled';
           const vol = (isMuffled ? 0.22 : 0.56) * volScale;
 
-          // S1 "Lub" (warm dual low-frequency mitral/tricuspid closure)
           this.playHeartThump(ctx, now, isMuffled ? 46 : 64, 0.095, vol);
           this.playHeartThump(ctx, now + 0.022, isMuffled ? 52 : 76, 0.065, vol * 0.55);
 
-          // Diamond-shaped Systolic Ejection Murmur whoosh between S1 & S2
           if (heartSound === 'systolic_murmur') {
             this.playPinkFilteredNoise(ctx, now + 0.065, 0.19, 440, 1.35, 0.34 * volScale);
           }
 
-          // S2 "Dub" (crisper higher aortic/pulmonic snap)
           const s2Delay = Math.min(0.30, (periodMs / 1000) * 0.35);
           this.playHeartThump(ctx, now + s2Delay, isMuffled ? 62 : 96, 0.072, vol * 0.88);
 
-          // S3 Gallop ("Ken-tuc-ky" low-pitched ventricular filling thud)
           if (heartSound === 's3_gallop') {
             this.playHeartThump(ctx, now + s2Delay + 0.135, 48, 0.085, vol * 0.62);
           }
@@ -613,18 +694,21 @@ class ClinicalAudioEngine {
 
         beat();
         const id = window.setInterval(beat, periodMs);
-        this.activeAuscultationStop = () => window.clearInterval(id);
+        this.activeAuscultationStop = () => {
+          window.clearInterval(id);
+          onDone?.();
+        };
         return;
       }
 
-      // Pulmonary Auscultation
       const breaths = Math.max(10, Math.min(32, rr || 16));
       const breathMs = Math.round(60000 / breaths);
       let count = 0;
 
       const breathe = () => {
-        if (count++ >= 3) {
+        if (token !== this.auscultationToken || count++ >= 3) {
           this.stopAuscultation();
+          onDone?.();
           return;
         }
         const now = ctx.currentTime;
@@ -632,17 +716,14 @@ class ClinicalAudioEngine {
         const expDur = (breathMs / 1000) * 0.50;
 
         if (lungSound === 'absent_right') {
-          // Severely diminished/distant vesicular breath on right hemithorax (audible contrast vs clear)
           this.playPinkFilteredNoise(ctx, now, inspDur, 210, 0.9, 0.09 * volScale);
           return;
         }
 
-        // Warm pink-noise Vesicular Inspiration (louder, higher) + Expiration (softer, lower)
         this.playPinkFilteredNoise(ctx, now, inspDur, 380, 0.85, 0.34 * volScale);
         this.playPinkFilteredNoise(ctx, now + inspDur, expDur, 260, 0.95, 0.21 * volScale);
 
         if (lungSound === 'wheezes') {
-          // Polyphonic musical expiratory wheezes (smooth descending sinusoidal chord)
           [460, 595, 740].forEach((freq, idx) => {
             const osc = ctx.createOscillator();
             const gain = ctx.createGain();
@@ -652,8 +733,8 @@ class ClinicalAudioEngine {
             osc.frequency.setValueAtTime(freq, t0);
             osc.frequency.linearRampToValueAtTime(freq * 0.91, t0 + dur);
             gain.gain.setValueAtTime(0.0001, t0);
-            gain.gain.linearRampToValueAtTime(0.085 * volScale, t0 + dur * 0.25);
-            gain.gain.setValueAtTime(0.075 * volScale, t0 + dur * 0.72);
+            gain.gain.linearRampToValueAtTime(Math.max(MIN_EXP_GAIN, 0.085 * volScale), t0 + dur * 0.25);
+            gain.gain.setValueAtTime(Math.max(MIN_EXP_GAIN, 0.075 * volScale), t0 + dur * 0.72);
             gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
             osc.connect(gain);
             gain.connect(ctx.destination);
@@ -661,7 +742,6 @@ class ClinicalAudioEngine {
             osc.stop(t0 + dur + 0.04);
           });
         } else if (lungSound === 'stridor') {
-          // Harsh high-pitched inspiratory upper-airway stridor (bandpass-filtered sawtooth)
           const osc = ctx.createOscillator();
           const flt = ctx.createBiquadFilter();
           const gain = ctx.createGain();
@@ -672,7 +752,7 @@ class ClinicalAudioEngine {
           flt.frequency.setValueAtTime(950, now);
           flt.Q.setValueAtTime(2.5, now);
           gain.gain.setValueAtTime(0.0001, now);
-          gain.gain.linearRampToValueAtTime(0.16 * volScale, now + inspDur * 0.18);
+          gain.gain.linearRampToValueAtTime(Math.max(MIN_EXP_GAIN, 0.16 * volScale), now + inspDur * 0.18);
           gain.gain.exponentialRampToValueAtTime(0.0001, now + inspDur);
           osc.connect(flt);
           flt.connect(gain);
@@ -680,7 +760,6 @@ class ClinicalAudioEngine {
           osc.start(now);
           osc.stop(now + inspDur + 0.04);
         } else if (lungSound === 'crackles') {
-          // Authentic Velcro fine/coarse inspiratory crackle impulses (short 5ms high-passed noise bursts!)
           for (let k = 0; k < 14; k++) {
             const offset = inspDur * (0.28 + (k / 14) * 0.65) + (k % 3) * 0.012;
             this.playCracklePop(ctx, now + offset, 1600 + (k % 5) * 320, 0.28 * volScale);
@@ -690,20 +769,28 @@ class ClinicalAudioEngine {
 
       breathe();
       const id = window.setInterval(breathe, breathMs);
-      this.activeAuscultationStop = () => window.clearInterval(id);
+      this.activeAuscultationStop = () => {
+        window.clearInterval(id);
+        onDone?.();
+      };
     };
 
     if (ctx.state === 'running') {
       startPlayback();
     } else {
-      void ctx.resume().then(startPlayback);
+      void ctx
+        .resume()
+        .then(startPlayback)
+        .catch(() => onDone?.());
     }
   }
 
   public stopAuscultation(): void {
+    this.auscultationToken += 1;
     if (this.activeAuscultationStop) {
-      this.activeAuscultationStop();
+      const stop = this.activeAuscultationStop;
       this.activeAuscultationStop = null;
+      stop();
     }
   }
 
@@ -714,7 +801,7 @@ class ClinicalAudioEngine {
     osc.frequency.setValueAtTime(freq, start);
     osc.frequency.exponentialRampToValueAtTime(Math.max(24, freq * 0.52), start + dur);
     gain.gain.setValueAtTime(0.0001, start);
-    gain.gain.linearRampToValueAtTime(vol, start + 0.012);
+    gain.gain.linearRampToValueAtTime(Math.max(MIN_EXP_GAIN, vol), start + 0.012);
     gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
     osc.connect(gain);
     gain.connect(ctx.destination);
@@ -736,7 +823,7 @@ class ClinicalAudioEngine {
     flt.type = 'highpass';
     flt.frequency.setValueAtTime(freq, start);
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(vol, start);
+    gain.gain.setValueAtTime(Math.max(MIN_EXP_GAIN, vol), start);
     src.connect(flt);
     flt.connect(gain);
     gain.connect(ctx.destination);
@@ -759,9 +846,10 @@ class ClinicalAudioEngine {
     flt.frequency.setValueAtTime(freq, start);
     flt.Q.setValueAtTime(q, start);
     const gain = ctx.createGain();
+    const safeVol = Math.max(MIN_EXP_GAIN, vol);
     gain.gain.setValueAtTime(0.0001, start);
-    gain.gain.linearRampToValueAtTime(vol, start + dur * 0.28);
-    gain.gain.setValueAtTime(vol * 0.85, start + dur * 0.65);
+    gain.gain.linearRampToValueAtTime(safeVol, start + dur * 0.28);
+    gain.gain.setValueAtTime(Math.max(MIN_EXP_GAIN, safeVol * 0.85), start + dur * 0.65);
     gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
     src.connect(flt);
     flt.connect(gain);

@@ -74,6 +74,7 @@ export const VentRemoteControls: React.FC<VentRemoteControlsProps> = ({
   const tel = computeVentTelemetry(vent, state.profile, state.weightKg);
   const activeCase = COUPLED_ICU_CASES.find((c) => c.id === vent.activeCoupledCaseId) || null;
   const isInfant = state.profile === 'infant';
+  const isPediatric = state.profile === 'pediatric';
 
   return (
     <div className="space-y-3">
@@ -98,6 +99,7 @@ export const VentRemoteControls: React.FC<VentRemoteControlsProps> = ({
             skin={vent.skin || 'v800_white_blue'}
             isDarkTheme={isDarkTheme}
             showCo2={false}
+            silent
             compact
           />
         </div>
@@ -141,26 +143,41 @@ export const VentRemoteControls: React.FC<VentRemoteControlsProps> = ({
       <div className="grid grid-cols-4 gap-1.5">
         <button
           type="button"
+          aria-pressed={activeManeuver === 'insp_hold'}
           onClick={() => onTriggerManeuver('insp_hold', 4)}
-          className="flex min-h-[38px] cursor-pointer flex-col items-center justify-center rounded-md border border-[#0B88C3]/50 bg-[var(--vp-active-bg)] px-1 text-[11.5px] font-extrabold text-[var(--alnas-cyan-strong)]"
+          className={`flex min-h-[38px] cursor-pointer flex-col items-center justify-center rounded-md border px-1 text-[11.5px] font-extrabold transition ${
+            activeManeuver === 'insp_hold'
+              ? 'border-[#0074A8] bg-[#0074A8] text-white'
+              : 'border-[#0B88C3]/50 bg-[var(--vp-active-bg)] text-[var(--alnas-cyan-strong)]'
+          }`}
         >
-          <Activity className="h-3.5 w-3.5" />
+          <Activity className="h-3.5 w-3.5" aria-hidden="true" />
           <span>Insp Hold</span>
         </button>
         <button
           type="button"
+          aria-pressed={activeManeuver === 'exp_hold'}
           onClick={() => onTriggerManeuver('exp_hold', 4)}
-          className="flex min-h-[38px] cursor-pointer flex-col items-center justify-center rounded-md border border-[#0B88C3]/50 bg-[var(--vp-active-bg)] px-1 text-[11.5px] font-extrabold text-[var(--alnas-cyan-strong)]"
+          className={`flex min-h-[38px] cursor-pointer flex-col items-center justify-center rounded-md border px-1 text-[11.5px] font-extrabold transition ${
+            activeManeuver === 'exp_hold'
+              ? 'border-[#0074A8] bg-[#0074A8] text-white'
+              : 'border-[#0B88C3]/50 bg-[var(--vp-active-bg)] text-[var(--alnas-cyan-strong)]'
+          }`}
         >
-          <RotateCcw className="h-3.5 w-3.5" />
+          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
           <span>Exp Hold</span>
         </button>
         <button
           type="button"
+          aria-pressed={activeManeuver === 'o2_suction'}
           onClick={() => onTriggerManeuver('o2_suction', 120)}
-          className="flex min-h-[38px] cursor-pointer flex-col items-center justify-center rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] px-1 text-[11.5px] font-bold text-[var(--vp-text)]"
+          className={`flex min-h-[38px] cursor-pointer flex-col items-center justify-center rounded-md border px-1 text-[11.5px] font-bold transition ${
+            activeManeuver === 'o2_suction'
+              ? 'border-[#B04E00] bg-[#B04E00] text-white'
+              : 'border-[var(--vp-border)] bg-[var(--vp-ground)] text-[var(--vp-text)]'
+          }`}
         >
-          <Wind className="h-3.5 w-3.5 text-[#0B88C3]" />
+          <Wind className="h-3.5 w-3.5" aria-hidden="true" />
           <span>O₂ Boost</span>
         </button>
         <button
@@ -168,8 +185,8 @@ export const VentRemoteControls: React.FC<VentRemoteControlsProps> = ({
           onClick={onPauseVentAudio}
           className="flex min-h-[38px] cursor-pointer flex-col items-center justify-center rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] px-1 text-[11.5px] font-bold text-[var(--vp-text)]"
         >
-          <VolumeX className="h-3.5 w-3.5 text-[#E97600]" />
-          <span>Mute 2:00</span>
+          <VolumeX className="h-3.5 w-3.5 text-[var(--alnas-warm)]" aria-hidden="true" />
+          <span>Pause 2m</span>
         </button>
       </div>
 
@@ -243,9 +260,9 @@ export const VentRemoteControls: React.FC<VentRemoteControlsProps> = ({
               label: 'Tidal Volume (VT)',
               val: vent.vtMl,
               unit: 'mL',
-              min: isInfant ? 15 : 150,
-              max: isInfant ? 95 : 850,
-              step: isInfant ? 1 : 10,
+              min: isInfant ? 15 : isPediatric ? 60 : 200,
+              max: isInfant ? 95 : isPediatric ? 320 : 850,
+              step: isInfant ? 1 : isPediatric ? 5 : 10,
               onChange: (v: number) => onUpdateVent({ vtMl: v }, `VT → ${v} mL`),
             },
             {
@@ -304,6 +321,7 @@ export const VentRemoteControls: React.FC<VentRemoteControlsProps> = ({
             </div>
             <input
               type="range"
+              aria-label={sl.label}
               min={sl.min}
               max={sl.max}
               step={sl.step}
@@ -352,7 +370,7 @@ export const VentRemoteControls: React.FC<VentRemoteControlsProps> = ({
               onClick={() => onUpdateVent({ asynchrony: a.id }, `Asynchrony → ${a.label}`)}
               className={`min-h-[34px] cursor-pointer rounded border px-2 text-[12px] font-bold transition ${
                 vent.asynchrony === a.id
-                  ? 'border-[#E97600] bg-[#E97600]/15 text-[#B45309]'
+                  ? 'border-[var(--alnas-warm)] bg-[var(--vp-warn-bg)] text-[var(--alnas-warm)]'
                   : 'border-[var(--vp-border)] bg-[var(--vp-surface)] text-[var(--vp-muted)]'
               }`}
             >

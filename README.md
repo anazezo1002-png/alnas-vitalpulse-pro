@@ -1,17 +1,17 @@
-# Al Nas VitalPulse Pro — Cardiac ICU & PICU Clinical Simulator
+# Al Nas VitalPulse Pro — Cardiac ICU, PICU & Dräger Ventilator Simulator
 
 **Live Free Worldwide Web App (Zero-Install PWA):** https://anazezo1002-png.github.io/alnas-vitalpulse-pro/
 
 ## What It Is
-**Al Nas VitalPulse Pro** is an open-source, browser-based (PWA) hospital ICU & Pediatric Cardiac ICU (PICU) patient monitor, arrhythmia synthesizer, defibrillator/pacer, mechanical ventilator, pharmacology, and dual-device remote-controlled clinical simulator.
+**Al Nas VitalPulse Pro** is a browser-based (PWA) hospital ICU & Pediatric Cardiac ICU (PICU) telemetry monitor, 40-rhythm arrhythmia & pacemaker synthesizer, **Dräger Evita V800 / Babylog VN800 / Savina 300** mechanical ventilator, Dual Cardiopulmonary ICU Station, defibrillator/transcutaneous pacer, pharmacology engine, and dual-device remote-controlled clinical simulator.
 
-- **32 Synthesized Cardiac Rhythms** (Sinus, Atrial/SVT, PICU Post-Op JET, AV Blocks, Ventricular/Arrest, STEMI, Wellens, Long QT, Hyperkalemia K⁺ progression, Brugada, WPW, Paced).
-- **Adult ICU + Pediatric (6y) + Infant PICU (4m) Profiles:** Age-accurate IEC alarm thresholds, default vitals, PALS weight-based medication dosing (`mg/kg`), and pediatric defibrillation (`J/kg`).
-- **Unrestricted Manual All-Vitals Scrub Deck:** Always-on vertical drag-scrubbing and precision tuning for **HR (0–450 BPM)** on any rhythm (e.g., `SVT @ 400 BPM`), SBP (0–300), DBP (0–200), SpO₂ (0–100%), EtCO₂ (0–100 + 7 capnography shapes including Shark-Fin), RR (0–80), Temp, CVP, ST-Shift, Potassium K⁺, PR, QRS, Ectopy, and Artifacts — plus `Keep Vitals` lock and timed transitions (`Instant / 5s / 15s / 30s / 60s`).
-- **Simultaneous Multi-Lead ECG (`1L / 2L / 3L`):** Switch live between 5-channel single lead, Dual-Lead (`II + V1`), and Triple-Lead (`II + V1 + V5`) with real precordial lead projection, plus a full calibrated **Diagnostic 12-Lead ECG** modal.
-- **Dual-Device Cloud / Wi-Fi / Hotspot Remote Sync (`<15 ms`):** Scannable QR Code + isolated 4-character Room Codes via hardened WebSocket server (`/ws`) supporting 1-to-1 Instructor-to-Monitor or 1-to-Many Classroom broadcast, Remote Screen Push (`12-Lead / Ventilator / ABG Labs / Trends`), and live **Clinical Cue Banners**.
-- **Morning Day Mode & Night ICU Mode:** Adaptive light/dark UI while preserving dark surgical oscilloscope glass for waveform readability.
-- **Beyond Arrhythmias:** Interactive **Defibrillator / SYNC Cardioversion / Transcutaneous Pacer**, **Pharmacology Engine**, **Mechanical Ventilator Simulator** (`Paw / Flow / Volume`), **ABG & Stethoscope Auscultation**, **CodeTrack CSV Debriefing Log**, and **Blind OSCE Quiz**.
+- **40 Synthesized Cardiac & Pacemaker Rhythms:** Sinus, Atrial/SVT, PICU Post-Op JET, AV Blocks, Ventricular/Arrest, STEMI (5 territories with reciprocal depression), Wellens, Long QT, Hyperkalemia K⁺ progression, Brugada, WPW, plus a complete **10-Rhythm Pacemaker Suite** (AAI, VVI, DDD, VAT, BiV CRT + Failure to Capture, Undersensing, Oversensing, PMT, and Runaway Pacemaker with Magnet Mode).
+- **Dräger Evita V800 / Babylog VN800 / Savina 300 Ventilator:** 8 real modes (`VC-CMV`, `PC-CMV`, `VC-SIMV`, `PC-BIPAP`, `PC-APRV`, `SPN-CPAP/PS`, `PC-AC+VG`, `PC-HFO`), authentic Dräger Blue-on-White & Classic Blue skins, rotary knob controls, P-V & F-V loops, Smart Pulmonary View, Freeze Caliper, Inspiratory/Expiratory Hold & O₂ Suction maneuvers, and Dual ICU Auto-Physiology Coupling.
+- **Adult ICU + Pediatric (6y) + Infant PICU (4m) Profiles:** Age-accurate IEC 60601-1-8 alarm thresholds, default vitals, PALS weight-based dosing (`mg/kg`), pediatric defibrillation (`J/kg`), and automatic Babylog VN800 PICU switch.
+- **Unrestricted Manual All-Vitals Scrub Deck:** Precision tuning for **HR (0–450 BPM)** on any rhythm (e.g., `SVT @ 400 BPM`), SBP (0–300), DBP (0–200), SpO₂ (0–100%), EtCO₂ (0–100 + 7 capnography shapes), RR (0–80), Temp, CVP, ST-Shift, Potassium K⁺, PR, QRS, Ectopy, and Artifacts — plus `Keep Vitals` lock and timed transitions (`Instant / 5s / 15s / 30s / 60s`).
+- **Simultaneous Multi-Lead ECG (`1L / 2L / 3L`) & Diagnostic 12-Lead ECG:** Live single, dual (`II + V1`), and triple (`II + V1 + V5`) bedside leads plus a calibrated downloadable/printable **12-Lead ECG** modal.
+- **Dual-Device Cloud WSS & LAN Wi-Fi QR Sync:** Instant scannable QR Code + isolated room codes supporting 1-to-1 Instructor-to-Monitor or classroom broadcast, Remote Screen Push (`12-Lead / Ventilator / ABG Labs / Trends`), Remote Resuscitation controls, and live **Clinical Cue Banners**.
+- **Independent Multi-Channel Clinical Audio Mixer & Keyboard Shortcuts:** Independent mute/volume sliders for QRS/SpO₂ Beep (with automatic CPR ducking), CPR Metronome, Cardiac Alarms, Dräger Pneumatic Breath, Dräger Alarms, and Defib/NIBP SFX, plus full bedside keyboard shortcuts (`?`).
 
 ## How to Run Locally
 
@@ -29,9 +29,6 @@ npm start
 ```
 Serves both the compiled app and WebSocket sync broker on `PORT` (defaults to `3000`).
 
-## Cloud Deployment (Render Blueprint)
-This repository includes `render.yaml` ready for one-click deployment on Render (`Web Service`, Node 22, `/api/health`, persistent `/ws` WebSocket rooms with 25-second heartbeat).
-
 ## How to Test
 ```bash
 npm run lint
@@ -39,8 +36,9 @@ npm test
 ```
 
 ## Project Structure
-- `server/sync-server.mjs` — Hardened HTTP static server & WebSocket room broker with heartbeat, payload caps, and rate limiting.
-- `src/engine/` — Pure TypeScript clinical physiology engines (`ecgSynthesizer`, `hemodynamics`, `ventilator`, `pharmacology`, `defibEngine`, `patientProfiles`, `audioEngine`, `transitionEngine`, `rhythms`).
-- `src/sync/useRoomSync.ts` — Dual-device WebSocket (`ws://`/`wss://`) + same-origin BroadcastChannel room sync hook.
-- `src/components/` — Sweep-Bar Multi-Lead Canvas, Monitor, SimMon All-Vitals Instructor Remote, Defib Dock, 12-Lead ECG, Ventilator, ABG/Auscultation, CodeTrack Log, OSCE Quiz, QR Sync Modal.
-- `tests/engine.test.ts` — Comprehensive Vitest suite covering all 32 rhythms, 10 drugs, 11 clinical scenarios, PALS dosing, defib physics, Multi-Lead ECG, and ventilator mechanics.
+- `server/sync-server.mjs` — Hardened HTTP static server & WebSocket room broker with origin validation, path containment, optional room write-key, backpressure caps, heartbeat, and rate limiting.
+- `src/config/branding.ts` — Centralized white-label hospital & institution branding configuration.
+- `src/engine/` — Pure TypeScript physiology engines (`ecgSynthesizer`, `hemodynamics`, `ventilator`, `cardiopulmCoupling`, `pharmacology`, `defibEngine`, `patientProfiles`, `audioEngine`, `dragerAudioEngine`, `transitionEngine`, `normalizeState`, `clinicalHelpers`, `rhythms`).
+- `src/sync/` — Hybrid LAN WebSocket + Cloud WSS (`tinyMqttWs`) + same-origin BroadcastChannel room sync.
+- `src/components/` — Bedside Monitor, Dräger Evita/Babylog Ventilator, Dual Cardiopulmonary Station, Instructor Remote, 12-Lead ECG, ABG & Auscultation, CodeTrack CSV/Print Log, Blind OSCE Quiz, Audio Mixer, QR Pairing, and Keyboard Shortcuts.
+- `tests/` — Vitest regression suites covering all 40 rhythms, pacemakers, pharmacology, defibrillation, Dräger ventilator physics, cardiopulmonary coupling, state normalization, and CSV sanitization.

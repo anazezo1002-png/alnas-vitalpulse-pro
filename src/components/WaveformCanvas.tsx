@@ -11,6 +11,7 @@ import type { EcgDisplayMode, PatientState } from '../types/monitor';
 import { EcgSynthesizer } from '../engine/ecgSynthesizer';
 import { HemodynamicSynthesizer } from '../engine/hemodynamics';
 import { clinicalAudio } from '../engine/audioEngine';
+import { ABP_LABELS, CAPNO_LABELS, isPatientPulseless } from '../engine/clinicalHelpers';
 
 interface WaveformCanvasProps {
   stateRef: React.MutableRefObject<PatientState>;
@@ -121,6 +122,31 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
     let lastShockCounter = shockSignalRef.current;
     let animId = 0;
 
+    // Offscreen cached millimeter oscilloscope grid (rebuilt ONLY on resize — zero per-frame grid stroke overhead!)
+    const gridCanvas = document.createElement('canvas');
+    const gridCtx = gridCanvas.getContext('2d');
+
+    const rebuildGrid = () => {
+      if (!gridCtx) return;
+      gridCanvas.width = Math.floor(width * dpr);
+      gridCanvas.height = Math.floor(height * dpr);
+      gridCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      gridCtx.clearRect(0, 0, width, height);
+      gridCtx.strokeStyle = 'rgba(148, 163, 184, 0.055)';
+      gridCtx.lineWidth = 1;
+      const gridStep = previewMode ? 18 : 24;
+      gridCtx.beginPath();
+      for (let gx = 0; gx < width; gx += gridStep) {
+        gridCtx.moveTo(gx, 0);
+        gridCtx.lineTo(gx, height);
+      }
+      for (let gy = 0; gy < height; gy += gridStep) {
+        gridCtx.moveTo(0, gy);
+        gridCtx.lineTo(width, gy);
+      }
+      gridCtx.stroke();
+    };
+
     const resize = () => {
       if (!container || !canvas) return;
       width = Math.max(220, container.clientWidth);
@@ -130,6 +156,7 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
       canvas.height = Math.floor(height * dpr);
       canvas.style.width = `${width}px`;
       canvas.style.height = `${height}px`;
+      rebuildGrid();
 
       const nextCols = Math.max(220, Math.floor(width));
       if (nextCols !== cols) {
@@ -200,7 +227,7 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
           }
           if (ecgRes.rPeak) {
             if (!silent && st.sensors.ecg) {
-              clinicalAudio.playQrsBeep(st.spo2, st.sensors.spo2 && !st.pulseless, st.cprActive);
+              clinicalAudio.playQrsBeep(st.spo2, st.sensors.spo2 && !isPatientPulseless(st), st.cprActive);
             }
             onBeatPulseRef.current?.();
           }
@@ -253,25 +280,14 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
 
       // ── RENDER TO CANVAS ────────────────────────────────────────────────────
       ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      if (gridCanvas.width > 0 && gridCanvas.height > 0) {
+        ctx.drawImage(gridCanvas, 0, 0);
+      }
       ctx.scale(dpr, dpr);
       ctx.direction = 'ltr';
       ctx.textAlign = 'left';
-      ctx.clearRect(0, 0, width, height);
-
-      // Subtle millimeter oscilloscope grid
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.055)';
-      ctx.lineWidth = 1;
-      const gridStep = previewMode ? 18 : 24;
-      ctx.beginPath();
-      for (let gx = 0; gx < width; gx += gridStep) {
-        ctx.moveTo(gx, 0);
-        ctx.lineTo(gx, height);
-      }
-      for (let gy = 0; gy < height; gy += gridStep) {
-        ctx.moveTo(0, gy);
-        ctx.lineTo(width, gy);
-      }
-      ctx.stroke();
 
       const visibleTraces = getVisibleTraces(st.morphology.displayMode || 'single', compact, previewMode);
       const totalWeight = visibleTraces.reduce((s, t) => s + t.heightWeight, 0);
@@ -326,9 +342,9 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
             : trace.id === 'ecg_v5'
             ? 'LEAD V5'
             : trace.id === 'abp'
-            ? `ABP (${st.abpVariant.toUpperCase()})`
+            ? `ABP (${(ABP_LABELS[st.abpVariant] || st.abpVariant).toUpperCase()})`
             : trace.id === 'etco2'
-            ? `EtCO₂ (${st.capnoVariant.toUpperCase()})`
+            ? `EtCO₂ (${(CAPNO_LABELS[st.capnoVariant] || st.capnoVariant).toUpperCase()})`
             : trace.label;
         ctx.fillText(labelText, 10, top + (previewMode ? 12 : 14));
 
@@ -363,23 +379,18 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
 
         const buf = buffers[trace.id];
         ctx.save();
-        ctx.strokeStyle = trace.color;
-        ctx.lineWidth = trace.isEcg ? (previewMode ? 1.7 : 2.1) : previewMode ? 1.5 : 1.85;
         ctx.lineJoin = 'round';
         ctx.lineCap = 'round';
-        ctx.shadowColor = trace.glow;
-        ctx.shadowBlur = trace.isEcg ? 5 : 3;
+        const baseWidth = trace.isEcg ? (previewMode ? 1.7 : 2.1) : previewMode ? 1.5 : 1.85;
 
+        // Build trace path once and stroke with cheap translucent halo + crisp core (eliminates GPU shadowBlur cost!)
+        let hasSegment = false;
         let drawing = false;
         ctx.beginPath();
         for (let x = 0; x < cols; x++) {
           const v = buf[x];
           if (Number.isNaN(v)) {
-            if (drawing) {
-              ctx.stroke();
-              ctx.beginPath();
-              drawing = false;
-            }
+            drawing = false;
             continue;
           }
           const clamped = Math.max(minVal, Math.min(maxVal, v));
@@ -390,11 +401,19 @@ export const WaveformCanvas: React.FC<WaveformCanvasProps> = ({
           if (!drawing) {
             ctx.moveTo(px, py);
             drawing = true;
+            hasSegment = true;
           } else {
             ctx.lineTo(px, py);
           }
         }
-        if (drawing) ctx.stroke();
+        if (hasSegment) {
+          ctx.strokeStyle = trace.glow;
+          ctx.lineWidth = baseWidth + 2.2;
+          ctx.stroke();
+          ctx.strokeStyle = trace.color;
+          ctx.lineWidth = baseWidth;
+          ctx.stroke();
+        }
         ctx.restore();
 
         // Draw SYNC triangles & Pacing spikes on primary top ECG channel

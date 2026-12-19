@@ -34,6 +34,10 @@ function syncMeta(content: 'light' | 'dark' | 'light dark'): void {
   if (meta) {
     meta.content = content;
   }
+  const themeColor = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (themeColor) {
+    themeColor.content = content === 'dark' ? '#020D19' : '#0076A3';
+  }
 }
 
 export function useColorScheme() {

@@ -1,9 +1,10 @@
 /**
  * Deep Clinical Session Orchestrator Hook.
- * Encapsulates patient state, smooth transitions, WebSocket dual-device sync, live 5-min trend history,
- * defibrillator clinical logic, pharmacology timing, CodeTrack logging, and IEC audio synchronization.
+ * Encapsulates patient state, non-destructive smooth transitions, per-sender sync revision tracking,
+ * live 3-min trend history, disarmable defibrillator + pacemaker magnet, pharmacology timing,
+ * O2 suction FiO2 restoration, CodeTrack logging, and race-free IEC audio arbitration.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   CodeLogEntry,
   PatientProfileId,
@@ -23,11 +24,45 @@ import { computeVentTelemetry, createDefaultVentState, normalizeVentState } from
 import { computeCardiopulmPatch, COUPLED_ICU_CASES } from '../engine/cardiopulmCoupling';
 import { clinicalAudio, type AudioMixerSettings } from '../engine/audioEngine';
 import { arbitrateAlarmAudio, dragerAudio, type VentAlarmSeverity } from '../engine/dragerAudioEngine';
-import { useRoomSync } from '../sync/useRoomSync';
+import { ARREST_RHYTHMS, getEffectiveHr, isPatientPulseless } from '../engine/clinicalHelpers';
+import { useRoomSync, type RemoteStateMeta } from '../sync/useRoomSync';
 
 const MAX_TREND_POINTS = 180; // 3 full minutes of 1 Hz clinical telemetry history
 
-export function useClinicalSession(roomCode: string, viewMode: ViewMode, ventModalOpen = false) {
+export type PatientPatch = Omit<
+  Partial<PatientState>,
+  'sensors' | 'morphology' | 'defib' | 'vent' | 'labs'
+> & {
+  sensors?: Partial<PatientState['sensors']>;
+  morphology?: Partial<PatientState['morphology']>;
+  defib?: Partial<PatientState['defib']>;
+  vent?: Partial<PatientState['vent']>;
+  labs?: Partial<PatientState['labs']>;
+};
+
+const VITAL_KEYS: (keyof PatientPatch)[] = [
+  'rhythm',
+  'hr',
+  'sbp',
+  'dbp',
+  'spo2',
+  'etco2',
+  'rr',
+  'temp',
+  'cvp',
+  'profile',
+];
+
+function patchTouchesVitals(patch: PatientPatch): boolean {
+  return VITAL_KEYS.some((k) => patch[k] !== undefined);
+}
+
+export function useClinicalSession(
+  roomCode: string,
+  viewMode: ViewMode,
+  ventModalOpen = false,
+  writeKey: string | null = null
+) {
   const [state, setState] = useState<PatientState>(() => createDefaultPatientState());
   const [audioOn, setAudioOn] = useState(false);
   const [audioMixer, setAudioMixer] = useState<AudioMixerSettings>(() => clinicalAudio.getMixer());
@@ -37,6 +72,7 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode, ventMod
   const [activeManeuver, setActiveManeuver] = useState<VentManeuver>('none');
   const [maneuverRemainingSec, setManeuverRemainingSec] = useState(0);
   const [ventAudioPausedSec, setVentAudioPausedSec] = useState(0);
+  const [cprStartedAt, setCprStartedAt] = useState<number | null>(null);
   const [trends, setTrends] = useState<VitalTrendPoint[]>(() => {
     const def = createDefaultPatientState();
     return [{ t: 0, hr: def.hr, spo2: def.spo2, map: computeMap(def.sbp, def.dbp), etco2: def.etco2 }];
@@ -44,23 +80,53 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode, ventMod
 
   const stateRef = useRef<PatientState>(state);
   stateRef.current = state;
+  const viewModeRef = useRef<ViewMode>(viewMode);
+  viewModeRef.current = viewMode;
+  const audioOnRef = useRef<boolean>(audioOn);
+  audioOnRef.current = audioOn;
+
   const shockSignalRef = useRef(0);
   const sessionStartRef = useRef(Date.now());
   const transitionTimerRef = useRef<number | null>(null);
+  const transitionTargetRef = useRef<PatientState | null>(null);
   const chargeTimerRef = useRef<number | null>(null);
   const maneuverTimerRef = useRef<number | null>(null);
   const ventAudioPauseTimerRef = useRef<number | null>(null);
   const pendingDrugTimersRef = useRef<number[]>([]);
+  const lastRevBySenderRef = useRef<Map<string, number>>(new Map());
+  const preSuctionFio2Ref = useRef<number | null>(null);
 
-  const clearPendingTimers = useCallback(() => {
+  // Persist CPR start timestamp across dock collapse and mode switches
+  useEffect(() => {
+    if (state.cprActive) {
+      setCprStartedAt((prev) => prev ?? Date.now());
+    } else {
+      setCprStartedAt(null);
+    }
+  }, [state.cprActive]);
+
+  // Reset per-sender watermarks when switching rooms
+  useEffect(() => {
+    lastRevBySenderRef.current.clear();
+  }, [roomCode]);
+
+  const clearDrugTimers = useCallback(() => {
+    pendingDrugTimersRef.current.forEach((id) => window.clearTimeout(id));
+    pendingDrugTimersRef.current = [];
+  }, []);
+
+  const clearChargeTimer = useCallback(() => {
     if (chargeTimerRef.current !== null) {
       window.clearTimeout(chargeTimerRef.current);
       chargeTimerRef.current = null;
     }
-    clinicalAudio.stopDefibReadyTone();
-    pendingDrugTimersRef.current.forEach((id) => window.clearTimeout(id));
-    pendingDrugTimersRef.current = [];
   }, []);
+
+  const clearPendingTimers = useCallback(() => {
+    clearChargeTimer();
+    clinicalAudio.stopDefibReadyTone();
+    clearDrugTimers();
+  }, [clearChargeTimer, clearDrugTimers]);
 
   useEffect(() => {
     return clinicalAudio.subscribeMixer(setAudioMixer);
@@ -84,6 +150,7 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode, ventMod
       window.clearInterval(transitionTimerRef.current);
       transitionTimerRef.current = null;
     }
+    transitionTargetRef.current = null;
 
     if (transitionSec <= 0) {
       setTransitionCountdownSec(0);
@@ -93,6 +160,7 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode, ventMod
     }
 
     const startSnapshot = structuredClone(stateRef.current);
+    transitionTargetRef.current = nextTarget;
     const startedAt = Date.now();
     const durationMs = transitionSec * 1000;
     setTransitionCountdownSec(transitionSec);
@@ -102,41 +170,67 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode, ventMod
     setState(immediate);
 
     transitionTimerRef.current = window.setInterval(() => {
+      const target = transitionTargetRef.current;
+      if (!target) {
+        if (transitionTimerRef.current !== null) {
+          window.clearInterval(transitionTimerRef.current);
+          transitionTimerRef.current = null;
+        }
+        return;
+      }
       const elapsed = Date.now() - startedAt;
       const progress = Math.min(1, elapsed / durationMs);
       const remaining = Math.max(0, Math.ceil((durationMs - elapsed) / 1000));
       setTransitionCountdownSec(remaining);
 
-      const blended = interpolatePatientState(startSnapshot, nextTarget, progress);
+      const blended = interpolatePatientState(startSnapshot, target, progress);
       stateRef.current = blended;
       setState(blended);
 
       if (progress >= 1 && transitionTimerRef.current !== null) {
         window.clearInterval(transitionTimerRef.current);
         transitionTimerRef.current = null;
+        transitionTargetRef.current = null;
         setTransitionCountdownSec(0);
       }
     }, 200);
   }, []);
 
   const handleRemoteState = useCallback(
-    (remoteState: PatientState, transitionSec: number, reason: string) => {
+    (remoteState: PatientState, transitionSec: number, reason: string, meta?: RemoteStateMeta) => {
+      const senderKey = meta?.senderId || 'remote';
       const incomingRev = typeof remoteState.syncRev === 'number' ? remoteState.syncRev : null;
-      const currentRev = typeof stateRef.current.syncRev === 'number' ? stateRef.current.syncRev : 0;
-      if (incomingRev !== null && incomingRev < currentRev) return;
+      const prevSenderRev = lastRevBySenderRef.current.get(senderKey) ?? -1;
+      // Only drop strictly older out-of-order packets from the SAME sender (never lock out a refreshed remote!)
+      if (incomingRev !== null && prevSenderRev >= 0 && incomingRev < prevSenderRev) {
+        // If sender restarted (incomingRev <= 2 while prev was much larger), accept the new epoch
+        if (incomingRev > 2 || prevSenderRev <= 5) return;
+      }
+      if (incomingRev !== null) {
+        lastRevBySenderRef.current.set(senderKey, incomingRev);
+      }
+
+      if (!remoteState.defib.charging && !remoteState.defib.charged) {
+        clearChargeTimer();
+      }
 
       const hydrated: PatientState = {
         ...remoteState,
         vent: normalizeVentState(remoteState.vent, remoteState.profile || 'adult'),
+        syncRev: Math.max(stateRef.current.syncRev || 0, incomingRev ?? 0),
       };
       commitState(hydrated, transitionSec);
-      if (reason) {
-        setLastToast(`Remote sync: ${reason}`);
+      if (reason && !meta?.isHydration) {
+        if (!hydrated.hideRhythmBanner) {
+          setLastToast(`Remote sync: ${reason}`);
+        }
         appendLog('sync', reason, `Room ${roomCode}`);
       }
     },
-    [appendLog, commitState, roomCode]
+    [appendLog, clearChargeTimer, commitState, roomCode]
   );
+
+  const restoreSuctionFio2Ref = useRef<() => void>(() => {});
 
   const startLocalManeuver = useCallback((kind: VentManeuver, durationSec: number) => {
     if (maneuverTimerRef.current !== null) {
@@ -146,6 +240,9 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode, ventMod
     if (kind === 'none' || durationSec <= 0) {
       setActiveManeuver('none');
       setManeuverRemainingSec(0);
+      if (preSuctionFio2Ref.current !== null) {
+        restoreSuctionFio2Ref.current();
+      }
       return;
     }
     const endAt = performance.now() + durationSec * 1000;
@@ -160,6 +257,9 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode, ventMod
           maneuverTimerRef.current = null;
         }
         setActiveManeuver('none');
+        if (kind === 'o2_suction' && preSuctionFio2Ref.current !== null) {
+          restoreSuctionFio2Ref.current();
+        }
       }
     }, 250);
   }, []);
@@ -187,23 +287,29 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode, ventMod
 
   const handleRemoteAction = useCallback(
     (action: string, payload: unknown) => {
+      const canPlayCardiacSfx =
+        viewModeRef.current !== 'controller' && viewModeRef.current !== 'ventilator';
+
       if (action === 'shock') {
         shockSignalRef.current += 1;
-        clinicalAudio.playDefibShock();
+        if (canPlayCardiacSfx) clinicalAudio.playDefibShock();
         appendLog('shock', 'Remote Defibrillator Shock Delivered', String(payload || ''));
       } else if (action === 'charge') {
-        clinicalAudio.playDefibCharge();
+        if (canPlayCardiacSfx) clinicalAudio.playDefibCharge();
       } else if (action === 'nibp') {
-        clinicalAudio.playNibpCycle();
+        if (canPlayCardiacSfx) clinicalAudio.playNibpCycle();
       } else if (action === 'vent_maneuver' && typeof payload === 'string') {
         const [kindRaw, durRaw] = payload.split(':');
         const valid: VentManeuver[] = ['none', 'insp_hold', 'exp_hold', 'manual_insp', 'o2_suction'];
         const kind = valid.includes(kindRaw as VentManeuver) ? (kindRaw as VentManeuver) : 'none';
-        const dur = Math.max(0, Math.min(180, Number(durRaw) || 3));
+        const parsedDur = Number(durRaw);
+        const dur = Number.isFinite(parsedDur) ? Math.max(0, Math.min(180, parsedDur)) : 3;
         startLocalManeuver(kind, dur);
         appendLog('vent', `Remote Maneuver: ${kind.replace('_', ' ').toUpperCase()}`, `${dur}s`);
       } else if (action === 'vent_audio_pause') {
-        const dur = Math.max(0, Math.min(180, Number(payload) || 120));
+        // Explicit Number.isFinite check so '0' resumes immediately instead of falling back to 120!
+        const parsed = Number(payload);
+        const dur = Number.isFinite(parsed) ? Math.max(0, Math.min(180, parsed)) : 120;
         startLocalVentAudioPause(dur);
       }
     },
@@ -213,43 +319,51 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode, ventMod
   const sync = useRoomSync({
     roomCode,
     role: viewMode,
+    writeKey,
     getCurrentState: () => stateRef.current,
     onRemoteState: handleRemoteState,
     onRemoteAction: handleRemoteAction,
   });
 
-  // Record 1 Hz clinical vital trends for the Live Trends chart
+  // Record 1 Hz clinical vital trends using shared TCP-aware & pulseless-aware helpers
   useEffect(() => {
     const id = window.setInterval(() => {
       const cur = stateRef.current;
       const elapsed = Math.round((Date.now() - sessionStartRef.current) / 1000);
+      const pulseless = isPatientPulseless(cur);
       const point: VitalTrendPoint = {
         t: elapsed,
-        hr: cur.pulseless && (cur.rhythm === 'asystole' || cur.rhythm === 'vfib_coarse' || cur.rhythm === 'vfib_fine') ? 0 : Math.round(cur.hr),
-        spo2: cur.pulseless ? 0 : Math.round(cur.spo2),
-        map: cur.pulseless ? 0 : computeMap(cur.sbp, cur.dbp),
-        etco2: cur.capnoVariant === 'apnea' ? 0 : Math.round(cur.etco2),
+        hr: getEffectiveHr(cur),
+        spo2: pulseless ? 0 : Math.round(cur.spo2),
+        map: pulseless ? 0 : computeMap(cur.sbp, cur.dbp),
+        etco2: cur.capnoVariant === 'apnea' || (!cur.cprActive && cur.rr === 0) ? 0 : Math.round(cur.etco2),
       };
       setTrends((prev) => [...prev.slice(-(MAX_TREND_POINTS - 1)), point]);
     }, 1000);
     return () => window.clearInterval(id);
   }, []);
 
-  // Unified IEC 60601-1-8 Alarm Audio Arbiter (Cardiac Monitor + Dräger Ventilator)
-  const alarms = evaluateAlarms(state);
+  // Memoized clinical alarms & Dräger telemetry
+  const alarms = useMemo(() => evaluateAlarms(state), [state]);
   const topSeverity: 'none' | 'medium' | 'high' =
     alarms[0]?.severity === 'high' ? 'high' : alarms[0]?.severity === 'medium' ? 'medium' : 'none';
 
-  const ventTelemetry = computeVentTelemetry(state.vent, state.profile, state.weightKg);
+  const ventTelemetry = useMemo(
+    () => computeVentTelemetry(state.vent, state.profile, state.weightKg),
+    [state.vent, state.profile, state.weightKg]
+  );
   const ventTopSeverity: VentAlarmSeverity = ventTelemetry.alarms[0]?.severity ?? 'none';
+
+  // Boolean pause flag prevents 1 Hz alarm restarts while 2:00 timer counts down!
+  const isVentAudioPaused = ventAudioPausedSec > 0;
 
   useEffect(() => {
     const decision = arbitrateAlarmAudio({
       viewMode,
       cardiacSeverity: topSeverity,
       ventSeverity: ventTopSeverity,
-      cardiacMuted: state.alarmsMuted,
-      ventAudioPaused: ventAudioPausedSec > 0,
+      cardiacMuted: state.alarmsMuted || !audioMixer.cardiacAlarms,
+      ventAudioPaused: isVentAudioPaused || !audioMixer.ventAlarms,
       ventEnabled: state.vent.enabled || viewMode === 'ventilator' || viewMode === 'dual_icu',
       ventModalOpen,
     });
@@ -263,10 +377,25 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode, ventMod
     state.vent.enabled,
     topSeverity,
     ventTopSeverity,
-    ventAudioPausedSec,
+    isVentAudioPaused,
     ventModalOpen,
     viewMode,
   ]);
+
+  // Reactive Defib Charged Ready tone — automatically stops on disarm, shock, profile switch, or mute!
+  useEffect(() => {
+    const shouldSoundReady =
+      state.defib.charged &&
+      audioOn &&
+      audioMixer.defibAndNibp &&
+      viewMode !== 'controller' &&
+      viewMode !== 'ventilator';
+    if (shouldSoundReady) {
+      clinicalAudio.startDefibReadyTone();
+    } else {
+      clinicalAudio.stopDefibReadyTone();
+    }
+  }, [state.defib.charged, audioOn, audioMixer.defibAndNibp, viewMode]);
 
   useEffect(() => {
     if (viewMode !== 'controller' && viewMode !== 'ventilator') {
@@ -289,39 +418,55 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode, ventMod
 
   const applyPatch = useCallback(
     (
-      patch: Partial<PatientState>,
+      patch: PatientPatch,
       transitionSec = 0,
       reason = '',
       logCategory: CodeLogEntry['category'] | false = 'vitals'
     ) => {
       const current = stateRef.current;
-      const mergedVent = patch.vent
-        ? normalizeVentState(
-            {
-              ...current.vent,
-              ...patch.vent,
-              alarmLimits: patch.vent.alarmLimits
-                ? { ...current.vent.alarmLimits, ...patch.vent.alarmLimits }
-                : current.vent.alarmLimits,
-            },
-            patch.profile || current.profile || 'adult'
-          )
-        : current.vent;
+      const mergeInto = (base: PatientState): PatientState => {
+        const mergedVent = patch.vent
+          ? normalizeVentState(
+              {
+                ...base.vent,
+                ...patch.vent,
+                alarmLimits: patch.vent.alarmLimits
+                  ? { ...base.vent.alarmLimits, ...patch.vent.alarmLimits }
+                  : base.vent.alarmLimits,
+              },
+              patch.profile || base.profile || 'adult'
+            )
+          : base.vent;
 
-      const merged: PatientState = {
-        ...current,
-        ...patch,
-        sensors: patch.sensors ? { ...current.sensors, ...patch.sensors } : current.sensors,
-        morphology: patch.morphology ? { ...current.morphology, ...patch.morphology } : current.morphology,
-        defib: patch.defib ? { ...current.defib, ...patch.defib } : current.defib,
-        vent: mergedVent,
-        labs: patch.labs ? { ...current.labs, ...patch.labs } : current.labs,
-        syncRev: (current.syncRev || 0) + 1,
+        return {
+          ...base,
+          ...patch,
+          sensors: patch.sensors ? { ...base.sensors, ...patch.sensors } : base.sensors,
+          morphology: patch.morphology ? { ...base.morphology, ...patch.morphology } : base.morphology,
+          defib: patch.defib ? { ...base.defib, ...patch.defib } : base.defib,
+          vent: mergedVent,
+          labs: patch.labs ? { ...base.labs, ...patch.labs } : base.labs,
+          syncRev: (current.syncRev || 0) + 1,
+        };
       };
-      commitState(merged, transitionSec);
+
+      const merged = mergeInto(current);
+
+      // Non-vital UI toggles (Mute, 2L, Trends, Charge, Dismiss Cue) update both live state AND active transition target without aborting the smooth ramp!
+      if (transitionSec === 0 && transitionTimerRef.current !== null && transitionTargetRef.current && !patchTouchesVitals(patch)) {
+        transitionTargetRef.current = mergeInto(transitionTargetRef.current);
+        stateRef.current = merged;
+        setState(merged);
+      } else {
+        commitState(merged, transitionSec);
+      }
+
       sync.broadcastState(merged, transitionSec, reason);
       if (reason) {
-        setLastToast(reason);
+        // Suppress rhythm-name toast leaks while Blind OSCE Quiz is active
+        if (!(merged.hideRhythmBanner && (logCategory === 'rhythm' || logCategory === 'scenario'))) {
+          setLastToast(reason);
+        }
         if (logCategory !== false) {
           appendLog(logCategory, reason);
         }
@@ -332,21 +477,20 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode, ventMod
 
   const selectProfile = useCallback(
     (profileId: PatientProfileId) => {
+      clearPendingTimers();
+      preSuctionFio2Ref.current = null;
       const spec = PATIENT_PROFILES[profileId];
       applyPatch(buildProfilePatch(profileId, stateRef.current), 0, `Profile → ${spec.labelEn} (${spec.weightKg} kg)`);
     },
-    [applyPatch]
+    [applyPatch, clearPendingTimers]
   );
 
   const selectRhythm = useCallback(
     (rhythmId: RhythmId, keepCurrentVitals: boolean, transitionSec: number) => {
+      clearDrugTimers();
       const def = RHYTHM_MAP[rhythmId];
       const cur = stateRef.current;
-      const isArrest =
-        rhythmId === 'asystole' ||
-        rhythmId === 'vfib_coarse' ||
-        rhythmId === 'vfib_fine' ||
-        rhythmId === 'pea';
+      const isArrest = ARREST_RHYTHMS.has(rhythmId);
       const preserve = keepCurrentVitals && !isArrest;
 
       const nextHr = preserve ? cur.hr : def.defaultHr;
@@ -355,6 +499,7 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode, ventMod
       const nextSpo2 = preserve ? cur.spo2 : def.defaultSpo2;
       const nextEtco2 = preserve ? cur.etco2 : def.defaultEtco2;
       const nextRr = preserve ? cur.rr : def.defaultRr;
+      const nextK = rhythmId === 'hyperkalemia' ? 7.4 : cur.morphology.potassium > 6 ? 4.2 : cur.morphology.potassium;
 
       applyPatch(
         {
@@ -367,12 +512,20 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode, ventMod
           rr: nextRr,
           pulseless: def.defaultPulseless,
           abpVariant: def.defaultPulseless ? 'pulseless' : cur.abpVariant === 'pulseless' ? 'normal' : cur.abpVariant,
-          capnoVariant: def.defaultPulseless ? 'cpr_low' : cur.capnoVariant === 'apnea' ? 'normal' : cur.capnoVariant,
+          capnoVariant: def.defaultPulseless
+            ? 'cpr_low'
+            : cur.capnoVariant === 'apnea' || cur.capnoVariant === 'cpr_low'
+            ? 'normal'
+            : cur.capnoVariant,
+          labs: {
+            ...cur.labs,
+            k: rhythmId === 'hyperkalemia' ? 7.4 : cur.labs.k > 6 ? 4.2 : cur.labs.k,
+          },
           morphology: {
             ...cur.morphology,
             stElevationMm: rhythmId === 'stemi' ? 4.0 : 0,
-            stemiTerritory: rhythmId === 'stemi' ? 'anterior' : cur.morphology.stemiTerritory,
-            potassium: rhythmId === 'hyperkalemia' ? 7.4 : cur.morphology.potassium > 6 ? 4.2 : cur.morphology.potassium,
+            stemiTerritory: rhythmId === 'stemi' ? 'anterior' : 'none',
+            potassium: nextK,
             qtFactor: rhythmId === 'long_qt' ? 1.68 : 1.0,
             prIntervalMs: rhythmId === 'avb_1' ? 280 : rhythmId === 'wpw' ? 88 : 160,
             avRatio: rhythmId === 'avb_2_m2' ? 3 : rhythmId === 'aflutter' ? 2 : cur.morphology.avRatio,
@@ -385,6 +538,8 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode, ventMod
                 ? 240
                 : rhythmId === 'vtach_mono' ||
                   rhythmId === 'vtach_poly' ||
+                  rhythmId === 'torsades' ||
+                  rhythmId === 'hyperkalemia' ||
                   rhythmId === 'avb_3' ||
                   rhythmId === 'paced_v' ||
                   rhythmId === 'paced_av' ||
@@ -403,16 +558,17 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode, ventMod
           },
         },
         transitionSec,
-        `Rhythm → ${def.name} (HR ${nextHr})`,
+        cur.hideRhythmBanner ? '' : `Rhythm → ${def.name} (HR ${nextHr})`,
         false
       );
       appendLog('rhythm', `Rhythm switched to ${def.name}`, `HR ${nextHr} bpm · BP ${nextSbp}/${nextDbp}`);
     },
-    [appendLog, applyPatch]
+    [appendLog, applyPatch, clearDrugTimers]
   );
 
   const giveDrug = useCallback(
     (drugId: string) => {
+      clearDrugTimers();
       const cur = stateRef.current;
       const drug = DRUGS.find((d) => d.id === drugId);
       const dose = getDynamicDrugDose(drugId, cur.weightKg, cur.profile !== 'adult');
@@ -426,13 +582,22 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode, ventMod
       }
 
       if (effect.delayedPatch && effect.delayMs) {
+        const delayed = effect.delayedPatch;
         const tid = window.setTimeout(() => {
-          applyPatch(effect.delayedPatch!, 2, `${drug?.name || drugId} response`);
+          pendingDrugTimersRef.current = pendingDrugTimersRef.current.filter((id) => id !== tid);
+          // Merge delayed morphology/labs cleanly against fresh stateRef.current
+          const fresh = stateRef.current;
+          const safeDelayed: PatientPatch = {
+            ...delayed,
+            ...(delayed.morphology ? { morphology: { ...fresh.morphology, ...delayed.morphology } } : {}),
+            ...(delayed.labs ? { labs: { ...fresh.labs, ...delayed.labs } } : {}),
+          };
+          applyPatch(safeDelayed, 2, `${drug?.name || drugId} response`);
         }, effect.delayMs);
         pendingDrugTimersRef.current.push(tid);
       }
     },
-    [appendLog, applyPatch]
+    [appendLog, applyPatch, clearDrugTimers]
   );
 
   const applyScenario = useCallback(
@@ -440,53 +605,61 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode, ventMod
       const sc = CLINICAL_SCENARIOS.find((s) => s.id === scenarioId);
       if (!sc) return;
       clearPendingTimers();
+      preSuctionFio2Ref.current = null;
+      const cur = stateRef.current;
       const targetProfile = sc.patch.profile || 'adult';
       const profSpec = PATIENT_PROFILES[targetProfile];
       const base = createDefaultPatientState();
+      const profDefaults = buildProfilePatch(targetProfile, base);
       const defaultVent = createDefaultVentState(targetProfile);
-      const cleanPatch: Partial<PatientState> = {
+      // Base every scenario on clean target-profile defaults so stale pulseless/temp/labs NEVER leak!
+      const cleanPatch: PatientPatch = {
+        ...base,
+        ...profDefaults,
         ...sc.patch,
         profile: targetProfile,
         weightKg: sc.patch.weightKg ?? profSpec.weightKg,
+        skin: cur.skin,
         remoteCue: sc.patch.remoteCue ?? '',
         cprActive: false,
         morphology: sc.patch.morphology ? { ...base.morphology, ...sc.patch.morphology } : base.morphology,
         defib: sc.patch.defib
-          ? { ...base.defib, ...sc.patch.defib }
-          : { ...stateRef.current.defib, energyJoules: profSpec.defaultDefibJ, charged: false, charging: false },
+          ? { ...base.defib, energyJoules: profSpec.defaultDefibJ, ...sc.patch.defib, charged: false, charging: false }
+          : { ...base.defib, energyJoules: profSpec.defaultDefibJ, charged: false, charging: false },
         vent: sc.patch.vent
-          ? normalizeVentState({ ...defaultVent, ...sc.patch.vent }, targetProfile)
-          : defaultVent,
+          ? normalizeVentState({ ...defaultVent, skin: cur.vent.skin, ...sc.patch.vent }, targetProfile)
+          : { ...defaultVent, skin: cur.vent.skin },
         labs: sc.patch.labs ? { ...base.labs, ...sc.patch.labs } : base.labs,
       };
-      applyPatch(cleanPatch, transitionSec, `Scenario: ${sc.name}`, false);
+      const effTransition = cur.profile !== targetProfile ? 0 : transitionSec;
+      applyPatch(cleanPatch, effTransition, `Scenario: ${sc.name}`, false);
       appendLog('scenario', sc.name, sc.brief);
     },
     [appendLog, applyPatch, clearPendingTimers]
   );
 
   const chargeDefib = useCallback(() => {
-    if (chargeTimerRef.current !== null) {
-      window.clearTimeout(chargeTimerRef.current);
-      chargeTimerRef.current = null;
-    }
+    clearChargeTimer();
     clinicalAudio.playDefibCharge();
     sync.broadcastAction('charge', stateRef.current.defib.energyJoules);
-    applyPatch({ defib: { ...stateRef.current.defib, charging: true, charged: false } });
+    applyPatch({ defib: { charging: true, charged: false } });
     chargeTimerRef.current = window.setTimeout(() => {
       chargeTimerRef.current = null;
-      clinicalAudio.startDefibReadyTone();
-      applyPatch({ defib: { ...stateRef.current.defib, charging: false, charged: true } });
+      applyPatch({ defib: { charging: false, charged: true } });
     }, 1650);
-  }, [applyPatch, sync]);
+  }, [applyPatch, clearChargeTimer, sync]);
+
+  const disarmDefib = useCallback(() => {
+    clearChargeTimer();
+    clinicalAudio.stopDefibReadyTone();
+    if (!stateRef.current.defib.charging && !stateRef.current.defib.charged) return;
+    applyPatch({ defib: { charging: false, charged: false } }, 0, 'Defibrillator Disarmed', 'shock');
+  }, [applyPatch, clearChargeTimer]);
 
   const deliverShock = useCallback(() => {
     const cur = stateRef.current;
     if (!cur.defib.charged) return;
-    if (chargeTimerRef.current !== null) {
-      window.clearTimeout(chargeTimerRef.current);
-      chargeTimerRef.current = null;
-    }
+    clearPendingTimers();
 
     shockSignalRef.current += 1;
     clinicalAudio.playDefibShock();
@@ -495,30 +668,114 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode, ventMod
     const evaluation = evaluateDefibShock(cur);
     appendLog('shock', `${cur.defib.syncMode ? 'SYNC' : 'DEFIB'} ${cur.defib.energyJoules}J`, evaluation.outcomeMessage);
     applyPatch(evaluation.patch, 0, evaluation.outcomeMessage, false);
-  }, [appendLog, applyPatch, sync]);
+  }, [appendLog, applyPatch, clearPendingTimers, sync]);
 
+  /** Apply Clinical Pacemaker Magnet (breaks PMT / stops oversensing pauses / stabilizes asynchronous pacing). */
+  const applyMagnet = useCallback(() => {
+    const cur = stateRef.current;
+    const prof = PATIENT_PROFILES[cur.profile || 'adult'];
+    if (cur.rhythm === 'paced_pmt') {
+      applyPatch(
+        {
+          rhythm: 'paced_av',
+          hr: Math.min(85, prof.defaultHr),
+          sbp: Math.max(cur.sbp, prof.defaultSbp),
+          dbp: Math.max(cur.dbp, prof.defaultDbp),
+          abpVariant: 'normal',
+        },
+        0,
+        'Magnet Applied → Switched to DOO asynchronous mode; PMT endless-loop broken!',
+        'pacer'
+      );
+      return;
+    }
+    if (cur.rhythm === 'paced_oversensing') {
+      applyPatch(
+        {
+          rhythm: 'paced_v',
+          hr: 80,
+          sbp: Math.max(cur.sbp, prof.defaultSbp),
+          dbp: Math.max(cur.dbp, prof.defaultDbp),
+          abpVariant: 'normal',
+        },
+        0,
+        'Magnet Applied → Disabled sensing (VOO 80 ppm); oversensing pauses eliminated!',
+        'pacer'
+      );
+      return;
+    }
+    if (cur.rhythm === 'paced_runaway') {
+      applyPatch(
+        {
+          rhythm: 'paced_v',
+          hr: 70,
+          sbp: Math.max(cur.sbp, prof.defaultSbp - 8),
+          dbp: Math.max(cur.dbp, prof.defaultDbp - 4),
+          abpVariant: 'normal',
+        },
+        0,
+        'Magnet / Emergency Reprogram → Runaway rate clamped to safe VOO 70 ppm!',
+        'pacer'
+      );
+      return;
+    }
+    setLastToast('Pacemaker Magnet applied — asynchronous magnet rate (DOO/VOO) active.');
+    appendLog('pacer', 'Pacemaker Magnet Applied', cur.rhythm);
+  }, [appendLog, applyPatch]);
+
+  // React 19 StrictMode-pure audio toggle (side effects outside state updater!)
   const toggleAudio = useCallback(() => {
-    setAudioOn((prev) => {
-      const next = !prev;
-      clinicalAudio.setEnabled(next);
-      if (!next) dragerAudio.stopAll();
-      return next;
-    });
+    const next = !audioOnRef.current;
+    clinicalAudio.setEnabled(next);
+    if (!next) dragerAudio.stopAll();
+    setAudioOn(next);
   }, []);
 
   const updateAudioMixer = useCallback((patch: Partial<AudioMixerSettings>) => {
     clinicalAudio.updateMixer(patch);
   }, []);
 
-  /** Originator-only Dräger ventilator update with optional live Cardiopulmonary Coupling. */
+  /** Originator-only Dräger ventilator update with mode hygiene & live Cardiopulmonary Coupling. */
   const updateVent = useCallback(
     (patch: Partial<VentilatorState>, reason = '', allowCoupling = true) => {
       const cur = stateRef.current;
+      // Scope volumeGuarantee cleanly on mode switches & auto-seed spontaneousRate for SPN-CPAP/PS
+      const nextMode = patch.mode ?? cur.vent.mode;
+      const modeChanged = patch.mode !== undefined && patch.mode !== cur.vent.mode;
+      const nextVolumeGuarantee =
+        patch.volumeGuarantee !== undefined
+          ? patch.volumeGuarantee
+          : modeChanged
+          ? nextMode === 'PC-AC+VG'
+          : cur.vent.volumeGuarantee;
+      const nextSpontaneousRate =
+        patch.spontaneousRate !== undefined
+          ? patch.spontaneousRate
+          : nextMode === 'SPN-CPAP/PS' && cur.vent.spontaneousRate === 0
+          ? cur.profile === 'infant'
+            ? 30
+            : cur.profile === 'pediatric'
+            ? 20
+            : 16
+          : cur.vent.spontaneousRate;
+
+      const clearCoupledBanner =
+        patch.activeCoupledCaseId === undefined &&
+        cur.vent.activeCoupledCaseId !== null &&
+        (patch.peep !== undefined ||
+          patch.pathology !== undefined ||
+          patch.rrSet !== undefined ||
+          patch.vtMl !== undefined ||
+          patch.mode !== undefined);
+
       const mergedVent = normalizeVentState(
         {
           ...cur.vent,
           ...patch,
+          volumeGuarantee: nextVolumeGuarantee,
+          spontaneousRate: nextSpontaneousRate,
           enabled: patch.enabled ?? true,
+          ...(clearCoupledBanner ? { activeCoupledCaseId: null } : {}),
           alarmLimits: patch.alarmLimits
             ? { ...cur.vent.alarmLimits, ...patch.alarmLimits }
             : cur.vent.alarmLimits,
@@ -536,6 +793,8 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode, ventMod
           patch.rrSet !== undefined ||
           patch.pinsp !== undefined ||
           patch.mode !== undefined ||
+          patch.hfoFreqHz !== undefined ||
+          patch.hfoAmp !== undefined ||
           patch.asynchrony !== undefined ||
           patch.complianceOverride !== undefined ||
           patch.resistanceOverride !== undefined);
@@ -551,22 +810,39 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode, ventMod
     [applyPatch]
   );
 
+  // Wire O2 suction restoration callback safely after updateVent is defined
+  restoreSuctionFio2Ref.current = () => {
+    const prevFio2 = preSuctionFio2Ref.current;
+    preSuctionFio2Ref.current = null;
+    if (prevFio2 !== null && stateRef.current.vent.fio2 !== prevFio2) {
+      updateVent({ fio2: prevFio2 }, `O₂ Suction Complete → Restored FiO₂ ${prevFio2}%`, true);
+    }
+  };
+
   const triggerVentManeuver = useCallback(
     (kind: VentManeuver, durationSec?: number) => {
       const dur =
         durationSec ??
         (kind === 'o2_suction' ? 120 : kind === 'manual_insp' ? 2 : kind === 'none' ? 0 : 4);
+      if (kind === 'o2_suction') {
+        if (preSuctionFio2Ref.current === null) {
+          preSuctionFio2Ref.current = stateRef.current.vent.fio2;
+        }
+        startLocalManeuver(kind, dur);
+        sync.broadcastAction('vent_maneuver', `${kind}:${dur}`);
+        dragerAudio.playConfirmChime();
+        const boostFio2 =
+          stateRef.current.profile === 'infant' ? Math.min(100, stateRef.current.vent.fio2 + 20) : 100;
+        updateVent({ fio2: boostFio2 }, `O₂ Suction Boost (${boostFio2}% · 2:00)`, true);
+        return;
+      }
+
       startLocalManeuver(kind, dur);
       sync.broadcastAction('vent_maneuver', `${kind}:${dur}`);
       if (kind !== 'none') {
         dragerAudio.playConfirmChime();
-        if (kind === 'o2_suction') {
-          const boostFio2 = stateRef.current.profile === 'infant' ? Math.min(100, stateRef.current.vent.fio2 + 20) : 100;
-          updateVent({ fio2: boostFio2 }, `O₂ Suction Boost (${boostFio2}% · 2:00)`, true);
-        } else {
-          appendLog('vent', `Maneuver: ${kind.replace('_', ' ').toUpperCase()}`, `${dur}s`);
-          setLastToast(`Dräger ${kind.replace('_', ' ').toUpperCase()} (${dur}s)`);
-        }
+        appendLog('vent', `Maneuver: ${kind.replace('_', ' ').toUpperCase()}`, `${dur}s`);
+        setLastToast(`Dräger ${kind.replace('_', ' ').toUpperCase()} (${dur}s)`);
       }
     },
     [appendLog, startLocalManeuver, sync, updateVent]
@@ -584,27 +860,37 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode, ventMod
       const item = COUPLED_ICU_CASES.find((c) => c.id === caseId);
       if (!item) return;
       clearPendingTimers();
+      preSuctionFio2Ref.current = null;
+      const cur = stateRef.current;
       const base = createDefaultPatientState();
       const profPatch = buildProfilePatch(item.profile, base);
       const nextVent = normalizeVentState(
         {
           ...createDefaultVentState(item.profile),
           ...(item.initialPatch.vent || {}),
-          skin: stateRef.current.vent.skin,
+          skin: cur.vent.skin,
           enabled: true,
           couplingEnabled: true,
           activeCoupledCaseId: item.id,
         },
         item.profile
       );
+      const effTransition = cur.profile !== item.profile ? 0 : 2;
       applyPatch(
         {
+          ...base,
           ...profPatch,
           ...item.initialPatch,
-          skin: stateRef.current.skin,
+          skin: cur.skin,
+          cprActive: false,
+          remoteCue: item.initialPatch.remoteCue ?? '',
+          morphology: item.initialPatch.morphology
+            ? { ...base.morphology, ...item.initialPatch.morphology }
+            : base.morphology,
+          labs: item.initialPatch.labs ? { ...base.labs, ...item.initialPatch.labs } : base.labs,
           vent: nextVent,
         },
-        2,
+        effTransition,
         `Coupled ICU Case: ${item.name}`,
         'scenario'
       );
@@ -639,6 +925,29 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode, ventMod
     [applyPatch]
   );
 
+  const resetDefault = useCallback(() => {
+    clearPendingTimers();
+    preSuctionFio2Ref.current = null;
+    startLocalManeuver('none', 0);
+    startLocalVentAudioPause(0);
+    const cur = stateRef.current;
+    const base = createDefaultPatientState();
+    const profilePatch = buildProfilePatch(cur.profile || 'adult', base);
+    applyPatch(
+      {
+        ...base,
+        ...profilePatch,
+        skin: cur.skin,
+        remoteOverlay: 'none',
+        remoteTrendsOpen: false,
+        remoteCue: '',
+      },
+      0,
+      `Reset to ${PATIENT_PROFILES[cur.profile || 'adult'].labelEn} NSR`,
+      'rhythm'
+    );
+  }, [applyPatch, clearPendingTimers, startLocalManeuver, startLocalVentAudioPause]);
+
   return {
     state,
     stateRef,
@@ -650,7 +959,7 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode, ventMod
     lastToast,
     transitionCountdownSec,
     codeLog,
-    clearCodeLog: () => setCodeLog([]),
+    clearCodeLog: useCallback(() => setCodeLog([]), []),
     appendLog,
     trends,
     alarms,
@@ -658,6 +967,7 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode, ventMod
     activeManeuver,
     maneuverRemainingSec,
     ventAudioPausedSec,
+    cprStartedAt,
     sync,
     applyPatch,
     updateVent,
@@ -670,25 +980,9 @@ export function useClinicalSession(roomCode: string, viewMode: ViewMode, ventMod
     giveDrug,
     applyScenario,
     chargeDefib,
+    disarmDefib,
     deliverShock,
-    resetDefault: () => {
-      clearPendingTimers();
-      const cur = stateRef.current;
-      const base = createDefaultPatientState();
-      const profilePatch = buildProfilePatch(cur.profile || 'adult', base);
-      applyPatch(
-        {
-          ...base,
-          ...profilePatch,
-          skin: cur.skin,
-          remoteOverlay: 'none',
-          remoteTrendsOpen: false,
-          remoteCue: '',
-        },
-        0,
-        `Reset to ${PATIENT_PROFILES[cur.profile || 'adult'].labelEn} NSR`,
-        'rhythm'
-      );
-    },
+    applyMagnet,
+    resetDefault,
   };
 }

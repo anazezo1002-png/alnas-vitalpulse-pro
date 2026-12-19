@@ -156,8 +156,8 @@ export const DragerVentView: React.FC<DragerVentViewProps> = ({
   const kpiCardCls = (breached: boolean, severity: 'high' | 'medium' = 'high') => {
     if (breached) {
       return severity === 'high'
-        ? 'border-[#DC2626] bg-[#DC2626] text-white'
-        : 'border-[#D97706] bg-[#FEF3C7] text-[#78350F]';
+        ? 'border-[#B91C1C] bg-[#B91C1C] text-white'
+        : 'border-[#B04E00] bg-[#FEF3C7] text-[#78350F]';
     }
     if (skin === 'classic_blue') return 'border-[#336290] bg-[#1A3F63] text-white';
     if (useDark) return 'border-[#1E3B5A] bg-[#0F243A] text-[#EAF3FC]';
@@ -209,7 +209,11 @@ export const DragerVentView: React.FC<DragerVentViewProps> = ({
       hi: String(Math.round(vent.vtMl * 1.4)),
       lo: String(vent.alarmLimits.vteLow),
       sub: `${tel.vtPerKg} mL/kg`,
-      breached: vent.interfaceType !== 'niv' && tel.vteMl < vent.alarmLimits.vteLow && vent.mode !== 'PC-HFO',
+      breached:
+        vent.interfaceType !== 'niv' &&
+        vent.interfaceType !== 'o2_therapy' &&
+        tel.vteMl < vent.alarmLimits.vteLow &&
+        vent.mode !== 'PC-HFO',
       sev: 'medium' as const,
     },
     {
@@ -219,7 +223,10 @@ export const DragerVentView: React.FC<DragerVentViewProps> = ({
       hi: String(vent.alarmLimits.mveHigh),
       lo: String(vent.alarmLimits.mveLow),
       sub: `Leak ${Math.round(tel.leakPercent)}%`,
-      breached: (tel.minuteVentL < vent.alarmLimits.mveLow || tel.minuteVentL > vent.alarmLimits.mveHigh) && vent.mode !== 'PC-HFO',
+      breached:
+        vent.interfaceType !== 'o2_therapy' &&
+        (tel.minuteVentL < vent.alarmLimits.mveLow || tel.minuteVentL > vent.alarmLimits.mveHigh) &&
+        vent.mode !== 'PC-HFO',
       sev: tel.minuteVentL < vent.alarmLimits.mveLow ? ('high' as const) : ('medium' as const),
     },
     {
@@ -242,9 +249,9 @@ export const DragerVentView: React.FC<DragerVentViewProps> = ({
       {/* 1. AUTHENTIC DRÄGER 360° ALARM LIGHT BAR */}
       <div className={`h-[5px] w-full shrink-0 transition-colors ${alarmBarColor}`} aria-hidden="true" />
 
-      {/* 2. AUTHENTIC DRÄGER CYAN-BLUE HEADER BAR (#0074A8 WCAG AA 5.2:1 on V800 / #183A5E on Classic Blue) */}
+      {/* 2. AUTHENTIC DRÄGER CYAN-BLUE HEADER BAR (WCAG AA pills + crisp white keyboard focus rings) */}
       <div
-        className={`flex shrink-0 flex-wrap items-center justify-between gap-2 px-3 py-1.5 text-white ${
+        className={`flex shrink-0 flex-wrap items-center justify-between gap-2 px-3 py-1.5 text-white [--alnas-cyan:#ffffff] ${
           skin === 'classic_blue'
             ? 'border-b border-[#2E5B88] bg-[#183A5E]'
             : 'border-b border-[#005B85] bg-[#0074A8]'
@@ -253,18 +260,18 @@ export const DragerVentView: React.FC<DragerVentViewProps> = ({
         {/* Left: Hardware Name + Mode Button + Tube/NIV/O2 Switch */}
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <div className="flex items-center gap-1.5 font-extrabold text-[13px]">
-            <Wind className="h-4 w-4 shrink-0" />
+            <Wind className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span className="truncate">{deviceTitle}</span>
           </div>
 
           <button
             type="button"
             onClick={() => setShowModesDrawer(true)}
-            className="flex min-h-[30px] cursor-pointer items-center gap-1.5 rounded bg-white/18 px-2.5 text-[13px] font-extrabold text-white ring-1 ring-white/35 transition hover:bg-white/25"
+            className="flex min-h-[30px] cursor-pointer items-center gap-1.5 rounded bg-black/25 px-2.5 text-[13px] font-extrabold text-white ring-1 ring-white/40 transition hover:bg-black/35"
           >
             <span>{vent.mode}</span>
             {vent.autoFlow && (vent.mode === 'VC-CMV' || vent.mode === 'VC-SIMV') && (
-              <span className="rounded bg-white/25 px-1 text-[11px]">AF</span>
+              <span className="rounded bg-black/30 px-1 text-[11px]">AF</span>
             )}
             {vent.volumeGuarantee && (
               <span className="rounded bg-[#582D83] px-1 text-[11px]">VG</span>
@@ -272,7 +279,11 @@ export const DragerVentView: React.FC<DragerVentViewProps> = ({
           </button>
 
           {!compact && (
-            <div className="hidden items-center overflow-hidden rounded bg-black/20 p-0.5 text-[12px] font-bold sm:flex">
+            <div
+              role="group"
+              aria-label="Patient airway interface"
+              className="hidden items-center overflow-hidden rounded bg-black/25 p-0.5 text-[12px] font-bold sm:flex"
+            >
               {(
                 [
                   { id: 'tube', label: 'Tube' },
@@ -283,9 +294,10 @@ export const DragerVentView: React.FC<DragerVentViewProps> = ({
                 <button
                   key={it.id}
                   type="button"
+                  aria-pressed={vent.interfaceType === it.id}
                   onClick={() => onUpdateVent({ interfaceType: it.id }, `Interface → ${it.label}`)}
                   className={`cursor-pointer rounded px-2 py-0.5 transition ${
-                    vent.interfaceType === it.id ? 'bg-white text-[#0B6A9B]' : 'text-white/85 hover:text-white'
+                    vent.interfaceType === it.id ? 'bg-white text-[#005B85]' : 'text-white/95 hover:bg-white/15'
                   }`}
                 >
                   {it.label}
@@ -297,45 +309,52 @@ export const DragerVentView: React.FC<DragerVentViewProps> = ({
 
         {/* Center: Live Dräger Priority Alarm Banner */}
         <div
-          role="status"
+          role={topAlarm?.severity === 'high' ? 'alert' : 'status'}
+          aria-live={topAlarm?.severity === 'high' ? 'assertive' : 'polite'}
           className={`flex min-h-[30px] items-center gap-1.5 rounded px-2.5 text-[12.5px] font-extrabold ${
             topAlarm?.severity === 'high'
-              ? 'bg-[#D91E2A] text-white ring-1 ring-white/50'
+              ? 'bg-[#C91423] text-white ring-1 ring-white/60'
               : topAlarm?.severity === 'medium'
               ? 'bg-[#FACC15] text-[#1C1917]'
               : topAlarm?.severity === 'low'
               ? 'bg-[#E0F2FE] text-[#075985]'
-              : 'bg-white/15 text-white'
+              : 'bg-black/25 text-white'
           }`}
         >
           {topAlarm ? (
             <>
-              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span className="truncate">{topAlarm.code}</span>
+              {tel.alarms.length > 1 && (
+                <span className="shrink-0 rounded bg-black/30 px-1.5 text-[11px] text-white">
+                  +{tel.alarms.length - 1}
+                </span>
+              )}
             </>
           ) : (
             <>
-              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>NORMAL · {tel.ieDisplay}</span>
             </>
           )}
         </div>
 
-        {/* Right: Audio Paused 2:00 + Skin Switcher (White/Blue V800 <-> Classic Blue) */}
+        {/* Right: Audio Paused 2:00 + Skin Switcher */}
         <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
             onClick={onPauseAudio}
             aria-label="Audio Paused 2 minutes"
+            aria-pressed={ventAudioPausedSec > 0}
             className={`flex min-h-[30px] cursor-pointer items-center gap-1 rounded px-2 text-[12px] font-bold transition ${
               ventAudioPausedSec > 0
                 ? 'bg-[#FACC15] text-[#1C1917]'
-                : 'bg-white/18 text-white hover:bg-white/28'
+                : 'bg-black/25 text-white hover:bg-black/35'
             }`}
           >
-            <VolumeX className="h-3.5 w-3.5" />
+            <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
             <span className="vp-num">
-              {ventAudioPausedSec > 0 ? formatCountdown(ventAudioPausedSec) : '2:00'}
+              {ventAudioPausedSec > 0 ? formatCountdown(ventAudioPausedSec) : 'Pause 2m'}
             </span>
           </button>
 
@@ -347,16 +366,22 @@ export const DragerVentView: React.FC<DragerVentViewProps> = ({
                 `Dräger Skin → ${skin === 'v800_white_blue' ? 'Classic Blue' : 'Evita V800 White/Blue'}`
               )
             }
-            className="min-h-[30px] cursor-pointer rounded bg-white/18 px-2 text-[12px] font-bold text-white transition hover:bg-white/28"
+            className="min-h-[30px] cursor-pointer rounded bg-black/25 px-2 text-[12px] font-bold text-white transition hover:bg-black/35"
           >
             {skin === 'v800_white_blue' ? 'Classic Blue' : 'V800 White/Blue'}
           </button>
         </div>
       </div>
 
-      {/* LIVE MANEUVER MEASUREMENT BANNER (Insp Hold / Exp Hold / O2 Suction) */}
+      {/* LIVE MANEUVER MEASUREMENT BANNER (Adaptive Dark & Light WCAG AA) */}
       {activeManeuver !== 'none' && (
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#E97600]/40 bg-[#FFF7ED] px-3 py-1.5 text-[12.5px] font-bold text-[#9A3412]">
+        <div
+          className={`flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1.5 text-[12.5px] font-bold ${
+            useDark
+              ? 'border-[#FA9E00]/50 bg-[#2C1804] text-[#FDE68A]'
+              : 'border-[#B04E00]/40 bg-[#FFF7ED] text-[#7C2D12]'
+          }`}
+        >
           <span className="vp-num">
             {activeManeuver === 'insp_hold'
               ? `INSP HOLD (${maneuverRemainingSec}s) — Static Pplat = ${tel.pplat} mbar · PIP = ${tel.pip} · ΔP = ${tel.drivingPressure} · Cstat = ${tel.compliance}`
@@ -369,7 +394,7 @@ export const DragerVentView: React.FC<DragerVentViewProps> = ({
           <button
             type="button"
             onClick={() => onTriggerManeuver('none', 0)}
-            className="cursor-pointer rounded bg-[#E97600] px-2 py-0.5 text-[11px] font-extrabold text-white"
+            className="cursor-pointer rounded bg-[#B04E00] px-2.5 py-0.5 text-[11.5px] font-extrabold text-white hover:bg-[#944000]"
           >
             End
           </button>
@@ -404,6 +429,7 @@ export const DragerVentView: React.FC<DragerVentViewProps> = ({
               <DragerLoopsCanvas
                 vent={vent}
                 profile={state.profile}
+                weightKg={state.weightKg}
                 skin={skin}
                 isDarkTheme={isDarkTheme}
               />
@@ -418,9 +444,9 @@ export const DragerVentView: React.FC<DragerVentViewProps> = ({
           </div>
         )}
 
-        {/* Right Numerical Parameter Column (Dräger Ice-Blue with Upper/Lower Alarm Limits) */}
+        {/* Right Numerical Parameter Column */}
         <div
-          className={`grid shrink-0 grid-cols-3 gap-1.5 border-t px-3 py-2 lg:w-[172px] lg:grid-cols-1 lg:border-t-0 lg:border-l lg:px-2 ${kpiColBg}`}
+          className={`grid shrink-0 grid-cols-3 gap-1.5 border-t px-3 py-2 lg:w-[172px] lg:grid-cols-1 lg:overflow-y-auto lg:border-t-0 lg:border-l lg:px-2 ${kpiColBg}`}
         >
           {kpiItems.map((k) => (
             <div
@@ -430,19 +456,23 @@ export const DragerVentView: React.FC<DragerVentViewProps> = ({
                 k.sev
               )}`}
             >
-              <div className="hidden flex-col justify-between self-stretch border-r border-current/20 pr-1.5 text-[11px] font-bold opacity-75 sm:flex">
+              <div
+                className={`hidden flex-col justify-between self-stretch border-r border-current/25 pr-1.5 text-[11px] font-bold sm:flex ${
+                  k.breached ? '' : 'opacity-80'
+                }`}
+              >
                 <span className="vp-num">▲{k.hi}</span>
                 <span className="vp-num">▼{k.lo}</span>
               </div>
               <div className="min-w-0 flex-1">
                 <div className="flex items-baseline justify-between gap-1">
                   <span className="text-[13px] font-extrabold">{k.label}</span>
-                  <span className="text-[12px] font-semibold opacity-75">{k.unit}</span>
+                  <span className={`text-[12px] font-semibold ${k.breached ? '' : 'opacity-80'}`}>{k.unit}</span>
                 </div>
                 <div className="vp-num text-[22px] leading-tight font-extrabold lg:text-[26px]">
                   {k.val}
                 </div>
-                <div className="truncate text-[12px] font-semibold opacity-80">{k.sub}</div>
+                <div className={`truncate text-[12px] font-semibold ${k.breached ? '' : 'opacity-85'}`}>{k.sub}</div>
               </div>
             </div>
           ))}
@@ -450,18 +480,18 @@ export const DragerVentView: React.FC<DragerVentViewProps> = ({
 
         {/* Far-Right Vertical Dräger Soft-Key Menu Bar */}
         <div
-          className={`grid shrink-0 ${compact ? 'grid-cols-3 sm:grid-cols-5' : 'grid-cols-3 sm:grid-cols-6'} gap-1.5 border-t px-3 py-2 lg:w-[98px] lg:grid-cols-1 lg:border-t-0 lg:border-l lg:px-2 ${kpiColBg}`}
+          className={`grid shrink-0 ${compact ? 'grid-cols-3 sm:grid-cols-5' : 'grid-cols-3 sm:grid-cols-4 lg:grid-cols-1'} gap-1.5 border-t px-3 py-2 lg:w-[98px] lg:overflow-y-auto lg:border-t-0 lg:border-l lg:px-2 ${kpiColBg}`}
         >
           {!compact && (
             <button
               type="button"
               onClick={cycleViewPreset}
-              className={`flex min-h-[42px] cursor-pointer flex-col items-center justify-center gap-0.5 rounded-md border px-1.5 py-1 text-[13px] font-bold transition ${softKeyCls(
+              className={`flex min-h-[42px] cursor-pointer flex-col items-center justify-center gap-0.5 rounded-md border px-1.5 py-1 text-[12.5px] font-bold transition ${softKeyCls(
                 viewPreset !== 'scalars'
               )}`}
             >
-              <Eye className="h-4 w-4" />
-              <span>{viewPreset === 'loops' ? 'Loops' : viewPreset === 'pulmonary' ? 'SPV' : 'Views'}</span>
+              <Eye className="h-4 w-4" aria-hidden="true" />
+              <span>{viewPreset === 'loops' ? 'Loops' : viewPreset === 'pulmonary' ? 'Lung View' : 'Views'}</span>
             </button>
           )}
 
@@ -625,7 +655,7 @@ export const DragerVentView: React.FC<DragerVentViewProps> = ({
                   onClick={() => onUpdateVent({ asynchrony: a.id }, `Asynchrony → ${a.label}`)}
                   className={`min-h-[34px] cursor-pointer rounded-md border px-3 text-[13px] font-bold transition ${
                     vent.asynchrony === a.id
-                      ? 'border-[#E97600] bg-[#E97600]/15 text-[#B45309]'
+                      ? 'border-[var(--alnas-warm)] bg-[var(--vp-warn-bg)] text-[var(--alnas-warm)]'
                       : 'border-[var(--vp-border)] bg-[var(--vp-ground)] text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
                   }`}
                 >
@@ -663,6 +693,7 @@ export const DragerVentView: React.FC<DragerVentViewProps> = ({
               </div>
               <input
                 type="range"
+                aria-label={item.label}
                 min={item.min}
                 max={item.max}
                 step={item.step}

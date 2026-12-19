@@ -428,11 +428,22 @@ export function getVentMechanics(
       ? 100
       : Math.max(vent.leakPercent || 0, pathLeak, vent.interfaceType === 'niv' ? 12 : 0);
 
-  // Additional rate-induced Auto-PEEP if expiratory time is too short for RC time constant
-  const cycleSec = 60 / Math.max(4, vent.rrSet);
-  const tiEff = Math.min(vent.tiSec || 1.0, cycleSec * 0.85);
-  const teSec = Math.max(0.2, cycleSec - tiEff);
+  // Additional rate-induced Auto-PEEP using mode-accurate effective rate / release time
   const tauSec = (compliance / 1000) * resistance; // RC time constant in seconds
+  let teSec: number;
+  if (vent.mode === 'PC-APRV') {
+    teSec = Math.max(0.2, vent.aprvTLowSec || 0.6);
+  } else {
+    const effRate =
+      vent.mode === 'SPN-CPAP/PS'
+        ? Math.max(4, vent.spontaneousRate || vent.rrSet)
+        : vent.mode === 'VC-SIMV'
+        ? Math.max(4, vent.rrSet + vent.spontaneousRate)
+        : Math.max(4, vent.rrSet);
+    const cycleSec = 60 / effRate;
+    const tiEff = Math.min(vent.tiSec || 1.0, cycleSec * 0.85);
+    teSec = Math.max(0.2, cycleSec - tiEff);
+  }
   const dynamicAutoPeep = teSec < 2.6 * tauSec ? Math.min(8, Math.round((2.6 * tauSec - teSec) * 3.5)) : 0;
 
   return {
@@ -609,10 +620,14 @@ export function computeVentTelemetry(
   }
 
   if (vent.mode === 'PC-HFO') {
-    // High-Frequency Oscillation (Babylog VN800)
+    // High-Frequency Oscillation (Babylog VN800): Vt scales ~1.8-2.2 mL/kg & inversely with f^1.3 (DCO2 = f * Vt^2)
     const pip = Math.round(vent.hfoMap + vent.hfoAmp * 0.5);
-    const vtiMl = Math.max(4, Math.round((vent.hfoAmp / Math.max(5, vent.hfoFreqHz)) * (compliance / 3.2)));
-    const vteMl = Math.round(vtiMl * (1 - leakPercent / 100));
+    const baseC = profile === 'infant' ? 5.8 : profile === 'pediatric' ? 22 : 60;
+    const freqScale = Math.pow(10 / Math.max(5, vent.hfoFreqHz), 1.3);
+    const ampScale = vent.hfoAmp / 24;
+    const cScale = Math.max(0.45, Math.min(1.5, compliance / baseC));
+    const vtiMl = Math.max(4, Math.round(weightKg * 2.0 * ampScale * freqScale * cScale));
+    const vteMl = Math.max(0, Math.round(vtiMl * (1 - leakPercent / 100)));
     const base = {
       pip,
       pplat: Math.round(vent.hfoMap),
@@ -623,7 +638,7 @@ export function computeVentTelemetry(
       vtiMl,
       vteMl,
       vtPerKg: Number((vteMl / weightKg).toFixed(1)),
-      minuteVentL: Number(((vteMl * vent.hfoFreqHz * 60) / 1000 / 10).toFixed(2)),
+      minuteVentL: Number(((vteMl * vent.hfoFreqHz * 60) / 1000 / 6).toFixed(2)),
       rrTotal: Math.round(vent.hfoFreqHz * 60),
       rrSpontaneous: 0,
       compliance,
@@ -641,17 +656,20 @@ export function computeVentTelemetry(
   const cycleSec = 60 / Math.max(4, vent.rrSet);
   const tiEff = Math.min(vent.tiSec || cycleSec / (1 + Math.max(1, vent.ieRatio)), cycleSec * 0.85);
   const teEff = Math.max(0.2, cycleSec - tiEff);
-  const ieRatioActual = teEff / Math.max(0.15, tiEff);
+  const ieRatioActual =
+    vent.mode === 'PC-APRV'
+      ? Math.max(0.1, vent.aprvTLowSec) / Math.max(0.5, vent.aprvTHighSec)
+      : teEff / Math.max(0.15, tiEff);
   const ieDisplay =
     ieRatioActual >= 1
       ? `1 : ${ieRatioActual.toFixed(1)}`
-      : `${(1 / Math.max(0.1, ieRatioActual)).toFixed(1)} : 1`;
+      : `${(1 / Math.max(0.08, ieRatioActual)).toFixed(1)} : 1`;
 
-  const peepTotal = vent.peep + autoPeep;
+  const peepTotal = (vent.mode === 'PC-APRV' ? vent.aprvPLow : vent.peep) + autoPeep;
   const isVgOrAutoFlow =
     vent.mode === 'PC-AC+VG' ||
     ((vent.mode === 'VC-CMV' || vent.mode === 'VC-SIMV') && vent.autoFlow) ||
-    vent.volumeGuarantee;
+    (vent.mode === 'PC-BIPAP' && vent.volumeGuarantee);
 
   const apneaDetected = vent.mode === 'SPN-CPAP/PS' && vent.spontaneousRate === 0;
   const rrSpontaneous =
@@ -673,7 +691,7 @@ export function computeVentTelemetry(
       : Math.max(vent.rrSet, rrSpontaneous);
 
   if (vent.asynchrony === 'auto_trigger') rrTotal += 6;
-  if (vent.asynchrony === 'double_trigger') rrTotal += 4;
+  // Note: double_trigger stacks a breath inside the cycle; avoid double-multiplying both rrTotal & vtiMl
 
   let pip: number;
   let pplat: number;
@@ -684,8 +702,10 @@ export function computeVentTelemetry(
   if (vent.mode === 'PC-APRV') {
     pip = Math.round(vent.aprvPHigh);
     pplat = Math.round(vent.aprvPHigh);
-    const deltaP = Math.max(4, vent.aprvPHigh - (vent.aprvPLow + autoPeep));
-    vtiMl = Math.round(Math.min(900, deltaP * compliance * 0.78));
+    const deltaP = Math.max(4, vent.aprvPHigh - peepTotal);
+    const tau = Math.max(0.15, (compliance / 1000) * resistance);
+    const releaseFrac = Math.max(0.32, Math.min(0.88, 1 - Math.exp(-vent.aprvTLowSec / tau)));
+    vtiMl = Math.round(Math.min(900, deltaP * compliance * releaseFrac));
   } else if (vent.mode === 'SPN-CPAP/PS' && !apneaDetected) {
     pip = Math.round(peepTotal + vent.pressureSupport);
     pplat = Math.round(peepTotal + vent.pressureSupport * 0.88);
@@ -699,7 +719,6 @@ export function computeVentTelemetry(
     vtiMl = Math.round(Math.min(900, deltaP * compliance * fillFrac));
     pplat = Math.round(peepTotal + vtiMl / compliance);
   } else if (isVgOrAutoFlow) {
-    // Dräger Volume Guarantee / AutoFlow: calculates lowest Pinsp needed for target VT, capped at Pmax - 5
     const neededPinsp = peepTotal + vent.vtMl / compliance + (vent.vtMl / 1000 / Math.max(0.3, tiEff)) * resistance * 0.35;
     const ceiling = Math.max(peepTotal + 5, vent.pmax - 5);
     if (neededPinsp > ceiling) {
@@ -713,19 +732,20 @@ export function computeVentTelemetry(
     pip = vgPinsp;
     pplat = Math.round(peepTotal + vtiMl / compliance);
   } else {
-    // Classic Constant-Flow VC-CMV / VC-SIMV (sharp PIP -> Pplat separation!)
+    // Classic Constant-Flow VC-CMV / VC-SIMV (profile-scaled flow floor & unified 0.86 delivery fraction)
     vtiMl = Math.round(vent.vtMl);
-    const activeDeliverySec = Math.min(0.85, Math.max(0.28, tiEff * 0.78));
-    const flowLs = Math.max(profile === 'infant' ? 0.14 : 0.72, vtiMl / 1000 / activeDeliverySec);
+    const activeDeliverySec = Math.min(0.86, Math.max(0.24, tiEff * 0.86));
+    const flowFloor = profile === 'infant' ? 0.12 : profile === 'pediatric' ? 0.22 : 0.65;
+    const flowLs = Math.max(flowFloor, vtiMl / 1000 / activeDeliverySec);
     pplat = Math.round(peepTotal + vtiMl / compliance);
     const resistiveDrop = Math.round(flowLs * resistance);
     pip = pplat + resistiveDrop;
   }
 
   if (vent.asynchrony === 'double_trigger') {
-    vtiMl = Math.round(vtiMl * 1.42);
-    pip = Math.min(62, Math.round(pip * 1.22));
-    pplat = Math.min(55, Math.round(pplat * 1.18));
+    vtiMl = Math.round(vtiMl * 1.32);
+    pip = Math.min(62, Math.round(pip * 1.2));
+    pplat = Math.min(55, Math.round(pplat * 1.16));
   }
 
   const vteMl = Math.max(0, Math.round(vtiMl * (1 - leakPercent / 100)));
@@ -775,20 +795,41 @@ export class VentilatorSynthesizer {
   private phase = 0;
   private elapsedSec = 0;
   private breathIndex = 0;
+  private cachedRawVent: VentilatorState | null = null;
+  private cachedProfile: PatientProfileId | null = null;
+  private cachedWeightKg: number | undefined = undefined;
+  private cachedNormVent: VentilatorState | null = null;
+  private cachedTel: VentTelemetry | null = null;
 
   public reset(): void {
     this.phase = 0;
     this.elapsedSec = 0;
     this.breathIndex = 0;
+    this.cachedRawVent = null;
+    this.cachedNormVent = null;
+    this.cachedTel = null;
   }
 
   public step(rawVent: VentilatorState, dt: number, opts: VentStepOptions = {}): VentSample {
     const profile = opts.profile || 'adult';
-    const vent = normalizeVentState(rawVent, profile);
+    if (
+      rawVent !== this.cachedRawVent ||
+      profile !== this.cachedProfile ||
+      opts.weightKg !== this.cachedWeightKg ||
+      !this.cachedNormVent ||
+      !this.cachedTel
+    ) {
+      this.cachedRawVent = rawVent;
+      this.cachedProfile = profile;
+      this.cachedWeightKg = opts.weightKg;
+      this.cachedNormVent = normalizeVentState(rawVent, profile);
+      this.cachedTel = computeVentTelemetry(this.cachedNormVent, profile, opts.weightKg);
+    }
+    const vent = this.cachedNormVent;
+    const tel = this.cachedTel;
     const safeDt = Math.max(0.001, Math.min(0.1, dt));
     this.elapsedSec += safeDt;
 
-    const tel = computeVentTelemetry(vent, profile, opts.weightKg);
     const etco2Target = opts.etco2Baseline ?? 38;
 
     // 1. Circuit Disconnection -> Flat zero lines
@@ -854,6 +895,20 @@ export class VentilatorSynthesizer {
         co2MmHg: etco2Target,
         isSpontaneous: false,
         phase: 'hold',
+        breathIndex: this.breathIndex,
+      };
+    }
+    if (opts.activeManeuver === 'manual_insp') {
+      // Immediate clinician-triggered manual mandatory breath
+      const mPhase = (this.elapsedSec * 0.6) % 1;
+      const fill = Math.min(1, mPhase * 1.8);
+      return {
+        pressureCmH2O: tel.peepTotal + (tel.pip - tel.peepTotal) * fill,
+        flowLpm: (profile === 'infant' ? 12 : 42) * Math.max(0, 1 - fill * 0.7),
+        volumeMl: tel.vtiMl * fill,
+        co2MmHg: 0,
+        isSpontaneous: false,
+        phase: 'insp',
         breathIndex: this.breathIndex,
       };
     }
@@ -923,8 +978,7 @@ export class VentilatorSynthesizer {
     const p = this.phase;
     const isClassicSquareFlow =
       (vent.mode === 'VC-CMV' || (vent.mode === 'VC-SIMV' && !isSpontaneous)) &&
-      !vent.autoFlow &&
-      !vent.volumeGuarantee;
+      !vent.autoFlow;
 
     // Small negative patient trigger deflection at start of spontaneous breath
     if (isSpontaneous && p < 0.035) {
@@ -1008,14 +1062,15 @@ export class VentilatorSynthesizer {
     // ── EXPIRATORY PHASE ──
     const ef = (p - inspFrac) / Math.max(0.05, 1 - inspFrac); // 0..1
 
-    // Double Triggering (Breath Stacking) fires a stacked breath at ef 0.08..0.38!
+    // Double Triggering (Breath Stacking) fires a stacked breath at ef 0.08..0.38 with smooth handoff into expiration!
     if (vent.asynchrony === 'double_trigger' && ef > 0.08 && ef < 0.38) {
       const sf = (ef - 0.08) / 0.3;
       const peakF = profile === 'infant' ? 12 : 45;
+      const baseVt = Math.round(tel.vtiMl / 1.32);
       return {
-        pressureCmH2O: tel.peepTotal + (tel.pip - tel.peepTotal) * (0.65 + 0.45 * sf),
+        pressureCmH2O: tel.peepTotal + (tel.pip - tel.peepTotal) * (0.68 + 0.32 * Math.sin(sf * Math.PI * 0.8)),
         flowLpm: peakF * Math.exp(-1.8 * sf),
-        volumeMl: tel.vtiMl * (0.68 + 0.58 * sf),
+        volumeMl: Math.min(950, baseVt * (0.72 + 0.60 * sf)),
         co2MmHg: 0,
         isSpontaneous: true,
         phase: 'insp',
@@ -1027,19 +1082,17 @@ export class VentilatorSynthesizer {
     const tauExp = isObstructed ? 1.55 : vent.pathology === 'ards' ? 5.2 : 4.1;
     const baseExpPeak = profile === 'infant' ? -11.5 : profile === 'pediatric' ? -28 : -54;
     const peakExpFlow = vent.pathology === 'bronchospasm' ? baseExpPeak * 0.68 : baseExpPeak;
+    const expDecayU = vent.asynchrony === 'double_trigger' && ef >= 0.38 ? (ef - 0.38) / 0.62 : ef;
 
-    let expFlow = peakExpFlow * Math.exp(-tauExp * ef);
-    // Air-trapping residual non-zero end-expiratory flow
+    let expFlow = peakExpFlow * Math.exp(-tauExp * expDecayU);
     if (tel.autoPeep >= 4) {
       expFlow -= (profile === 'infant' ? 1.4 : 5.2) * (tel.autoPeep / 7);
     }
-    // Secretions sawtooth ripple on expiratory flow
     if (vent.pathology === 'secretions') {
-      expFlow += Math.sin(ef * 48) * (profile === 'infant' ? 1.3 : 4.2) * Math.exp(-1.8 * ef);
+      expFlow += Math.sin(ef * 48) * (profile === 'infant' ? 1.3 : 4.2) * Math.exp(-1.8 * expDecayU);
     }
 
-    // Ineffective effort: visible Paw dip + positive flow bump mid-expiration that fails to trigger
-    let pressure = tel.peepTotal + (tel.pplat - tel.peepTotal) * Math.exp(-9 * ef);
+    let pressure = tel.peepTotal + (tel.pplat - tel.peepTotal) * Math.exp(-9 * expDecayU);
     let effSpontaneous = false;
     if (vent.asynchrony === 'ineffective_effort' && ef > 0.42 && ef < 0.62) {
       const dip = Math.sin(((ef - 0.42) / 0.2) * Math.PI);
@@ -1048,11 +1101,9 @@ export class VentilatorSynthesizer {
       effSpontaneous = true;
     }
 
-    // Leak leaves residual baseline volume gap (open P-V / Volume trace)
     const leakFloor = tel.vtiMl * (tel.leakPercent / 100);
-    const remainingVol = leakFloor + (tel.vtiMl - leakFloor) * Math.exp(-tauExp * ef);
+    const remainingVol = leakFloor + (tel.vtiMl - leakFloor) * Math.exp(-tauExp * expDecayU);
 
-    // Volumetric CO2 Capnogram (Phase I deadspace -> Phase II upstroke -> Phase III alveolar plateau)
     let co2 = 0;
     if (ef > 0.08 && ef < 0.94) {
       if (ef < 0.18) {
@@ -1064,7 +1115,7 @@ export class VentilatorSynthesizer {
     }
 
     return {
-      pressureCmH2O: Math.max(vent.peep, pressure),
+      pressureCmH2O: Math.max(0, pressure),
       flowLpm: expFlow,
       volumeMl: Math.max(0, remainingVol),
       co2MmHg: Math.max(0, co2),
@@ -1076,9 +1127,13 @@ export class VentilatorSynthesizer {
 }
 
 /** Deterministic single-breath P-V and F-V loop generator for Dräger Loops View & Reference Comparison. */
-export function generateVentLoops(rawVent: VentilatorState, profile: PatientProfileId = 'adult'): VentLoopData {
+export function generateVentLoops(
+  rawVent: VentilatorState,
+  profile: PatientProfileId = 'adult',
+  weightKgOverride?: number
+): VentLoopData {
   const vent = normalizeVentState(rawVent, profile);
-  const tel = computeVentTelemetry(vent, profile);
+  const tel = computeVentTelemetry(vent, profile, weightKgOverride);
   const pvPoints: { p: number; v: number }[] = [];
   const fvPoints: { v: number; f: number }[] = [];
 
@@ -1093,22 +1148,27 @@ export function generateVentLoops(rawVent: VentilatorState, profile: PatientProf
 
   const p0 = tel.peepTotal;
   const pPeak = Math.max(p0 + 4, tel.pip);
+  const pPeakDisplay = overdistensionBeak ? pPeak + 3 : pPeak;
   const vMax = Math.max(10, tel.vtiMl);
   const vLeakEnd = vMax * (tel.leakPercent / 100);
   const fInspPeak = profile === 'infant' ? 12 : profile === 'pediatric' ? 28 : 54;
   const fExpPeak =
     (vent.pathology === 'bronchospasm' ? 0.65 : 1.0) * (profile === 'infant' ? -11 : profile === 'pediatric' ? -26 : -50);
 
+  // Anchor coordinates at u = 0.78 for C0-continuous ARDS bird-beak blend
+  const uJoin = 0.78;
+  const pJoin = p0 + (pPeak - p0) * (0.22 * Math.sin(uJoin * Math.PI) + uJoin);
+  const vJoin = vMax * Math.pow(uJoin, 0.85);
+
   // Inspiration limb (32 steps)
   for (let i = 0; i <= 32; i++) {
     const u = i / 32;
     let p = p0 + (pPeak - p0) * (0.22 * Math.sin(u * Math.PI) + u);
     let v = vMax * Math.pow(u, 0.85);
-    if (overdistensionBeak && u > 0.78) {
-      // Classic ARDS bird-beak: pressure rises steeply with minimal extra volume!
-      const b = (u - 0.78) / 0.22;
-      p = pPeak - 4 + b * 7;
-      v = vMax * (0.94 + 0.06 * Math.sqrt(b));
+    if (overdistensionBeak && u > uJoin) {
+      const b = (u - uJoin) / (1 - uJoin);
+      p = pJoin + (pPeakDisplay - pJoin) * Math.pow(b, 0.78);
+      v = vJoin + (vMax - vJoin) * Math.sqrt(b);
     }
     pvPoints.push({ p, v });
 
@@ -1116,21 +1176,22 @@ export function generateVentLoops(rawVent: VentilatorState, profile: PatientProf
     fvPoints.push({ v, f });
   }
 
-  // Expiration limb (32 steps)
+  // Expiration limb (32 steps, starting cleanly at the exact inspiration endpoint!)
+  const expResidual = airTrappingGap ? (profile === 'infant' ? -1.8 : -6.2) : 0;
   for (let i = 0; i <= 32; i++) {
-    const u = i / 32; // 0 (top) -> 1 (end expiration)
+    const u = i / 32;
     const v = vMax - (vMax - vLeakEnd) * u;
-    const p = p0 + (pPeak - p0) * Math.pow(1 - u, 1.85);
+    const p = p0 + (pPeakDisplay - p0) * Math.pow(1 - u, 1.85);
     pvPoints.push({ p, v });
 
-    // Scooped concave expiratory limb in bronchospasm/COPD; sawtooth in secretions
     const scoop = vent.pathology === 'bronchospasm' || vent.pathology === 'auto_peep' ? 0.42 : 0.88;
     let f = fExpPeak * Math.sin(Math.pow(u, 0.55) * Math.PI) * Math.pow(1 - u * 0.72, 1 / scoop);
+    if (airTrappingGap) {
+      // Smooth continuous air-trapping residual flow failing to return to zero
+      f += expResidual * Math.pow(u, 1.6);
+    }
     if (vent.pathology === 'secretions') {
       f += Math.sin(u * 38) * (profile === 'infant' ? 1.2 : 3.8) * (1 - u);
-    }
-    if (airTrappingGap && u > 0.88) {
-      f = Math.min(f, profile === 'infant' ? -1.8 : -6.5);
     }
     fvPoints.push({ v, f });
   }

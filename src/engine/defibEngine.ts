@@ -15,10 +15,12 @@ export interface ShockEvaluation {
 export function evaluateDefibShock(state: PatientState): ShockEvaluation {
   const profile = PATIENT_PROFILES[state.profile];
   const nextCount = state.defib.shockCount + 1;
+  // Real hospital defibrillators automatically reset SYNC OFF after delivering a shock
   const nextDefib = {
     ...state.defib,
     charged: false,
     charging: false,
+    syncMode: false,
     shockCount: nextCount,
     lastShockAt: Date.now(),
   };
@@ -47,6 +49,22 @@ export function evaluateDefibShock(state: PatientState): ShockEvaluation {
     (r === 'vtach_mono' && state.pulseless);
 
   if (isShockableArrest) {
+    // Clinically, SYNC mode cannot sense reliable R-waves in VF / Polymorphic VT / Torsades
+    if (state.defib.syncMode) {
+      return {
+        outcomeMessage: `SYNC MODE BLOCKED on ${r.toUpperCase()} — Turn SYNC OFF for unsynchronized defibrillation!`,
+        converted: false,
+        precipitatedVf: false,
+        patch: {
+          defib: {
+            ...state.defib,
+            charged: false,
+            charging: false,
+          },
+        },
+      };
+    }
+
     if (energyJ >= minDefibJ) {
       return {
         outcomeMessage: `SHOCK #${nextCount} (${energyJ}J) → ROSC! Restored Sinus Rhythm (${profile.defaultHr} bpm).`,
@@ -62,9 +80,10 @@ export function evaluateDefibShock(state: PatientState): ShockEvaluation {
           etco2: 38,
           rr: profile.defaultRr,
           pulseless: false,
+          cprActive: false,
           abpVariant: 'normal',
           capnoVariant: 'normal',
-          morphology: { ...state.morphology, qrsWidthMs: 90 },
+          morphology: { ...state.morphology, qrsWidthMs: 90, qtFactor: 1.0 },
         },
       };
     }
@@ -77,11 +96,20 @@ export function evaluateDefibShock(state: PatientState): ShockEvaluation {
     };
   }
 
+  // Post-op Pediatric JET is an automatic junctional focus — refractory to DC cardioversion
+  if (r === 'jet') {
+    return {
+      outcomeMessage: `JET is an automatic junctional focus — refractory to DC cardioversion! Cool patient, reduce catecholamines & give IV Amiodarone.`,
+      converted: false,
+      precipitatedVf: false,
+      patch: { defib: nextDefib },
+    };
+  }
+
   const isCardiovertableTachy =
     r === 'svt' ||
     r === 'afib' ||
     r === 'aflutter' ||
-    r === 'jet' ||
     (r === 'vtach_mono' && !state.pulseless);
 
   if (isCardiovertableTachy) {
@@ -105,9 +133,13 @@ export function evaluateDefibShock(state: PatientState): ShockEvaluation {
           hr: profile.defaultHr,
           sbp: Math.max(profile.defaultSbp, state.sbp + 14),
           dbp: Math.max(profile.defaultDbp, state.dbp + 8),
+          spo2: Math.max(96, state.spo2),
+          etco2: 38,
+          rr: profile.defaultRr,
           pulseless: false,
           abpVariant: 'normal',
-          morphology: { ...state.morphology, qrsWidthMs: 90 },
+          capnoVariant: 'normal',
+          morphology: { ...state.morphology, qrsWidthMs: 90, qtFactor: 1.0 },
         },
       };
     }
@@ -124,6 +156,7 @@ export function evaluateDefibShock(state: PatientState): ShockEvaluation {
         dbp: 0,
         spo2: 0,
         etco2: 10,
+        rr: 0,
         pulseless: true,
         abpVariant: 'pulseless',
         capnoVariant: 'cpr_low',

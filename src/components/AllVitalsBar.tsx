@@ -128,7 +128,13 @@ interface AllVitalsBarProps {
 
 export const AllVitalsBar: React.FC<AllVitalsBarProps> = ({ state, transitionSec, onPatch }) => {
   const [selectedKey, setSelectedKey] = useState<VitalKey>('hr');
-  const dragRef = useRef<{ key: VitalKey; y: number; startVal: number; moved: boolean } | null>(null);
+  const dragRef = useRef<{
+    key: VitalKey;
+    y: number;
+    startVal: number;
+    lastVal: number;
+    moved: boolean;
+  } | null>(null);
 
   const activeMeta = ALL_VITALS_META.find((m) => m.key === selectedKey) || ALL_VITALS_META[0];
   const activeValue = state[activeMeta.key];
@@ -139,7 +145,7 @@ export const AllVitalsBar: React.FC<AllVitalsBarProps> = ({ state, transitionSec
     return Math.max(meta.min, Math.min(meta.max, rounded));
   };
 
-  const commitVital = (meta: VitalMeta, nextVal: number) => {
+  const commitVital = (meta: VitalMeta, nextVal: number, logEntry = true) => {
     const val = clampFor(meta, nextVal);
     if (meta.key === 'sbp') {
       const nextPulseless = val === 0;
@@ -156,22 +162,33 @@ export const AllVitalsBar: React.FC<AllVitalsBarProps> = ({ state, transitionSec
       onPatch(
         { sbp: val, dbp: nextDbp, pulseless: nextPulseless, abpVariant: nextAbp },
         transitionSec,
-        `SBP → ${val}/${nextDbp} mmHg`
+        logEntry ? `SBP → ${val}/${nextDbp} mmHg` : ''
       );
       return;
     }
     if (meta.key === 'dbp') {
       const nextSbp = val > state.sbp ? Math.min(300, val + 10) : state.sbp;
-      onPatch({ dbp: val, sbp: nextSbp }, transitionSec, `DBP → ${nextSbp}/${val} mmHg`);
+      onPatch(
+        { dbp: val, sbp: nextSbp },
+        transitionSec,
+        logEntry ? `DBP → ${nextSbp}/${val} mmHg` : ''
+      );
       return;
     }
-    onPatch({ [meta.key]: val } as Partial<PatientState>, transitionSec, `${meta.shortLabel} → ${val} ${meta.unit}`);
+    onPatch(
+      { [meta.key]: val } as Partial<PatientState>,
+      transitionSec,
+      logEntry ? `${meta.shortLabel} → ${val} ${meta.unit}` : ''
+    );
   };
 
   const handleTilePointerDown = (meta: VitalMeta, e: React.PointerEvent<HTMLButtonElement>) => {
-    e.currentTarget.setPointerCapture(e.pointerId);
-    dragRef.current = { key: meta.key, y: e.clientY, startVal: state[meta.key], moved: false };
     setSelectedKey(meta.key);
+    // Preserve native vertical page scrolling on touch screens; enable drag-scrub on mouse/pen
+    if (e.pointerType === 'touch') return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const startVal = state[meta.key];
+    dragRef.current = { key: meta.key, y: e.clientY, startVal, lastVal: startVal, moved: false };
   };
 
   const handleTilePointerMove = (meta: VitalMeta, e: React.PointerEvent<HTMLButtonElement>) => {
@@ -181,13 +198,22 @@ export const AllVitalsBar: React.FC<AllVitalsBarProps> = ({ state, transitionSec
       dragRef.current.moved = true;
       const steps = Math.round(dy / 5);
       const next = clampFor(meta, dragRef.current.startVal + steps * meta.step);
-      if (next !== state[meta.key]) {
-        commitVital(meta, next);
+      if (next !== dragRef.current.lastVal) {
+        dragRef.current.lastVal = next;
+        // Skip per-pixel CodeTrack log spam during active drag; commit final log on release!
+        commitVital(meta, next, false);
       }
     }
   };
 
-  const handleTilePointerUp = () => {
+  const handleTilePointerUp = (meta: VitalMeta) => {
+    if (dragRef.current && dragRef.current.moved && dragRef.current.lastVal !== dragRef.current.startVal) {
+      commitVital(meta, dragRef.current.lastVal, true);
+    }
+    dragRef.current = null;
+  };
+
+  const handleTilePointerCancel = () => {
     dragRef.current = null;
   };
 
@@ -205,11 +231,12 @@ export const AllVitalsBar: React.FC<AllVitalsBarProps> = ({ state, transitionSec
               type="button"
               onPointerDown={(e) => handleTilePointerDown(meta, e)}
               onPointerMove={(e) => handleTilePointerMove(meta, e)}
-              onPointerUp={handleTilePointerUp}
+              onPointerUp={() => handleTilePointerUp(meta)}
+              onPointerCancel={handleTilePointerCancel}
               onClick={() => setSelectedKey(meta.key)}
               aria-pressed={isSelected}
-              title={`Tap to tune or drag vertically to adjust ${meta.label}`}
-              className={`flex min-h-[54px] cursor-ns-resize select-none flex-col items-start justify-between rounded-md border px-2.5 py-1.5 text-left touch-none transition ${
+              title={`Tap to tune (or drag vertically with mouse) to adjust ${meta.label}`}
+              className={`flex min-h-[54px] cursor-pointer md:cursor-ns-resize select-none flex-col items-start justify-between rounded-md border px-2.5 py-1.5 text-left transition ${
                 isSelected
                   ? 'border-[var(--alnas-cyan)] bg-[var(--vp-active-bg)]'
                   : 'border-[var(--vp-border)] bg-[var(--vp-ground)] hover:border-[var(--alnas-cyan)]/50'

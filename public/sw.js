@@ -1,5 +1,5 @@
-/* Al Nas VitalPulse Pro — Fast App-Shell Service Worker (Instant repeat QR & mobile loads). */
-const CACHE_NAME = 'alnas-vp-cache-v6';
+/* Al Nas VitalPulse Pro — Hardened App-Shell Service Worker (Cache v7, network-first HTML + safe hashed assets). */
+const CACHE_NAME = 'alnas-vp-cache-v7';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -7,9 +7,10 @@ self.addEventListener('install', () => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
-    ).then(() => self.clients.claim())
+    caches
+      .keys()
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim())
   );
 });
 
@@ -20,39 +21,60 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.includes('/api/')) return;
 
-  // Cache-first for content-hashed Vite bundles (/assets/*) — instant 0ms mobile boot
+  // Cache-first for content-hashed Vite bundles (/assets/*) — strictly reject HTML error fallbacks
   if (url.pathname.includes('/assets/')) {
     event.respondWith(
-      caches.match(req).then((cached) => {
-        if (cached) return cached;
-        return fetch(req).then((res) => {
-          if (res.ok) {
-            const clone = res.clone();
-            caches.open(CACHE_NAME).then((c) => c.put(req, clone));
-          }
-          return res;
-        });
-      })
+      caches.open(CACHE_NAME).then((cache) =>
+        cache.match(req).then((cached) => {
+          if (cached) return cached;
+          return fetch(req).then((res) => {
+            const ct = (res.headers.get('content-type') || '').toLowerCase();
+            if (res.ok && !ct.includes('text/html')) {
+              cache.put(req, res.clone()).catch(() => {});
+            }
+            return res;
+          });
+        })
+      )
     );
     return;
   }
 
-  // Stale-while-revalidate for index.html, icon, manifest (instant open + background update)
-  if (req.mode === 'navigate' || url.pathname.endsWith('.svg') || url.pathname.endsWith('.json')) {
-    const cacheKey = req.mode === 'navigate' ? new Request(url.origin + url.pathname) : req;
+  // Network-first with offline cache fallback for HTML navigation (prevents stale bundle mismatches!)
+  if (req.mode === 'navigate') {
+    const cacheKey = new Request(url.origin + url.pathname);
     event.respondWith(
-      caches.match(cacheKey).then((cached) => {
-        const net = fetch(req)
+      caches.open(CACHE_NAME).then((cache) =>
+        fetch(req)
           .then((res) => {
-            if (res.ok) {
-              const clone = res.clone();
-              caches.open(CACHE_NAME).then((c) => c.put(cacheKey, clone));
+            const ct = (res.headers.get('content-type') || '').toLowerCase();
+            if (res.ok && ct.includes('text/html')) {
+              cache.put(cacheKey, res.clone()).catch(() => {});
             }
             return res;
           })
-          .catch(() => cached);
-        return cached || net;
-      })
+          .catch(() => cache.match(cacheKey))
+      )
+    );
+    return;
+  }
+
+  // Stale-while-revalidate for icons and manifest
+  if (url.pathname.endsWith('.svg') || url.pathname.endsWith('.json')) {
+    event.respondWith(
+      caches.open(CACHE_NAME).then((cache) =>
+        cache.match(req).then((cached) => {
+          const net = fetch(req)
+            .then((res) => {
+              if (res.ok) {
+                cache.put(req, res.clone()).catch(() => {});
+              }
+              return res;
+            })
+            .catch(() => cached);
+          return cached || net;
+        })
+      )
     );
   }
 });

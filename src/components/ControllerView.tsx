@@ -1,11 +1,12 @@
 /**
- * Al Nas VitalPulse Pro — Omnipotent SimMon-Supercharged Instructor Remote Controller.
+ * Al Nas VitalPulse Pro — Omnipotent Instructor Remote Controller.
  * Features:
  * - Always-on All-Vitals Scrub Deck (HR, SBP, DBP, SpO2, EtCO2, RR, Temp, CVP)
  * - Live Silent Oscilloscope Mini-Preview (auto-expanded in standalone mobile remote mode)
- * - Remote Screen Push (push 12-Lead ECG, Ventilator, ABG Labs, Trends, Multi-Lead ECG, & Clinical Cue Banner directly onto student monitors over WebSocket)
- * - 32 Arrhythmias with search + "Keep Vitals" lock toggle
- * - Weight-calculated PALS/ACLS Drugs, Al Nas PICU & Adult Cases, and Progressive Sensors.
+ * - Remote Resuscitation & Pacer Controls (Defib Charge/Disarm/Shock/SYNC, CPR, NIBP, TCP mA & Capture Threshold, Magnet)
+ * - Remote Screen Push (12-Lead ECG, Ventilator, ABG Labs, Trends, Multi-Lead ECG & Clinical Cue Banner)
+ * - 40 Arrhythmias & Pacemaker Suite with search + "Keep Vitals" lock toggle
+ * - Weight-calculated PALS/ACLS Drugs, Al Nas PICU & Adult Cases, Sanitized Preset Import/Export, and Bedside Sensors.
  */
 import React, { useRef, useState } from 'react';
 import {
@@ -21,11 +22,14 @@ import {
   EyeOff,
   FileSpreadsheet,
   FlaskConical,
+  Gauge,
   HeartPulse,
+  Magnet,
   MessageSquare,
   Monitor,
   Pill,
   Play,
+  Radio,
   RotateCcw,
   Search,
   Sliders,
@@ -35,10 +39,12 @@ import {
   Upload,
   Wind,
   X,
+  Zap,
 } from 'lucide-react';
 import type {
   AbpVariant,
   CapnoVariant,
+  DefibState,
   EcgArtifact,
   EcgDisplayMode,
   EctopyPattern,
@@ -51,9 +57,17 @@ import type {
   VentilatorState,
   VentManeuver,
 } from '../types/monitor';
-import { computeMap, RHYTHM_CATEGORIES, RHYTHM_MAP, RHYTHMS } from '../engine/rhythms';
+import { createDefaultPatientState, RHYTHM_CATEGORIES, RHYTHM_MAP, RHYTHMS } from '../engine/rhythms';
 import { CLINICAL_SCENARIOS, DRUGS, getDynamicDrugDose } from '../engine/pharmacology';
 import { PATIENT_PROFILES } from '../engine/patientProfiles';
+import { normalizePatientState } from '../engine/normalizeState';
+import {
+  ABP_LABELS,
+  CAPNO_LABELS,
+  getEffectiveHr,
+  isPatientPulseless,
+} from '../engine/clinicalHelpers';
+import type { PatientPatch } from '../hooks/useClinicalSession';
 import { AllVitalsBar } from './AllVitalsBar';
 import { WaveformCanvas } from './WaveformCanvas';
 import { VentRemoteControls } from './drager/VentRemoteControls';
@@ -70,11 +84,18 @@ interface ControllerViewProps {
   shockSignalRef: React.MutableRefObject<number>;
   /** Standalone mobile remote mode shows live mini-oscilloscope preview expanded by default. */
   isStandaloneRemote?: boolean;
-  onPatch: (patch: Partial<PatientState>, transitionSec?: number, reason?: string) => void;
+  onPatch: (patch: PatientPatch, transitionSec?: number, reason?: string) => void;
   onSelectRhythm: (rhythm: RhythmId, keepCurrentVitals: boolean, transitionSec: number) => void;
   onGiveDrug: (drugId: string) => void;
   onApplyScenario: (scenarioId: string, transitionSec: number) => void;
   onResetDefault: () => void;
+  onUpdateDefib?: (patch: Partial<DefibState>, reason?: string) => void;
+  onCharge?: () => void;
+  onDisarm?: () => void;
+  onDeliverShock?: () => void;
+  onApplyMagnet?: () => void;
+  onToggleCpr?: () => void;
+  onNibpMeasure?: () => void;
   onUpdateVent?: (patch: Partial<VentilatorState>, reason?: string) => void;
   onTriggerManeuver?: (kind: VentManeuver, durationSec?: number) => void;
   onPauseVentAudio?: () => void;
@@ -99,23 +120,27 @@ const QUICK_CLINICAL_CUES = [
   'ROSC achieved — palpable pulse & spontaneous respirations',
 ];
 
-function isSafePresetList(raw: unknown): raw is CustomPreset[] {
-  if (!Array.isArray(raw) || raw.length > 100) return false;
-  return raw.every(
-    (entry) =>
-      entry &&
-      typeof entry === 'object' &&
-      typeof entry.id === 'string' &&
-      typeof entry.name === 'string' &&
-      entry.state &&
-      typeof entry.state === 'object' &&
-      typeof entry.state.rhythm === 'string' &&
-      typeof entry.state.hr === 'number' &&
-      entry.state.hr >= 0 &&
-      entry.state.hr <= 450 &&
-      entry.state.sensors &&
-      entry.state.morphology
-  );
+function sanitizePresetList(raw: unknown): CustomPreset[] | null {
+  if (!Array.isArray(raw) || raw.length > 100) return null;
+  const fallback = createDefaultPatientState();
+  const out: CustomPreset[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') return null;
+    const rec = entry as Record<string, unknown>;
+    if (typeof rec.id !== 'string' || typeof rec.name !== 'string') return null;
+    if (!rec.state || typeof rec.state !== 'object') return null;
+    const cleanId = rec.id.trim().slice(0, 64);
+    const cleanName = rec.name.trim().slice(0, 80);
+    if (!cleanId || !cleanName) return null;
+    const normalized = normalizePatientState(rec.state, fallback);
+    if (!normalized) return null;
+    out.push({
+      id: cleanId,
+      name: cleanName,
+      state: normalized,
+    });
+  }
+  return out;
 }
 
 interface ScrubVitalProps {
@@ -146,11 +171,14 @@ const ScrubVitalControl: React.FC<ScrubVitalProps> = ({
   const dragStartRef = useRef<{ y: number; startVal: number } | null>(null);
 
   const clamp = (v: number) => {
-    const rounded = step < 1 ? Number(v.toFixed(1)) : Math.round(v);
+    const safe = Number.isFinite(v) ? v : value;
+    const rounded = step < 1 ? Number(safe.toFixed(1)) : Math.round(safe);
     return Math.max(min, Math.min(max, rounded));
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    // Preserve native vertical page scrolling on touch screens
+    if (e.pointerType === 'touch') return;
     if ((e.target as HTMLElement).tagName === 'INPUT' || (e.target as HTMLElement).tagName === 'BUTTON') {
       return;
     }
@@ -174,7 +202,8 @@ const ScrubVitalControl: React.FC<ScrubVitalProps> = ({
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
-      className="select-none rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] p-2.5 touch-none transition hover:border-[var(--alnas-cyan)]/60"
+      onPointerCancel={handlePointerUp}
+      className="select-none rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] p-2.5 transition hover:border-[var(--alnas-cyan)]/60"
     >
       <div className="mb-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
         <div className="flex min-w-0 items-baseline gap-1.5 whitespace-nowrap">
@@ -182,7 +211,7 @@ const ScrubVitalControl: React.FC<ScrubVitalProps> = ({
             {label}
           </span>
           <span className="text-xs text-[var(--vp-muted)]">
-            ({min}–{max} {unit}) · ↕
+            ({min}–{max} {unit})
           </span>
         </div>
 
@@ -276,6 +305,13 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
   onGiveDrug,
   onApplyScenario,
   onResetDefault,
+  onUpdateDefib,
+  onCharge,
+  onDisarm,
+  onDeliverShock,
+  onApplyMagnet,
+  onToggleCpr,
+  onNibpMeasure,
   onUpdateVent,
   onTriggerManeuver,
   onPauseVentAudio,
@@ -300,7 +336,7 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       const parsed = saved ? JSON.parse(saved) : [];
-      return isSafePresetList(parsed) ? parsed : [];
+      return sanitizePresetList(parsed) ?? [];
     } catch {
       return [];
     }
@@ -309,7 +345,7 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
   const savePreset = () => {
     const label =
       presetName.trim().slice(0, 80) ||
-      `${RHYTHM_MAP[state.rhythm].shortName} · HR ${state.hr} · ${state.sbp}/${state.dbp}`;
+      `${RHYTHM_MAP[state.rhythm].shortName} · HR ${Math.round(state.hr)} · ${Math.round(state.sbp)}/${Math.round(state.dbp)}`;
     const next: CustomPreset[] = [
       { id: `${Date.now()}`, name: label, state: structuredClone(state) },
       ...customPresets,
@@ -319,7 +355,7 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
     } catch {
-      // Ignore quota errors
+      // Ignore storage quota errors
     }
   };
 
@@ -345,7 +381,9 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
 
   const importPresets = (ev: React.ChangeEvent<HTMLInputElement>) => {
     const file = ev.target.files?.[0];
-    if (!file || file.size > 512 * 1024) {
+    ev.target.value = '';
+    if (!file) return;
+    if (file.size > 512 * 1024) {
       setImportError('File too large (max 512 KB).');
       return;
     }
@@ -353,13 +391,23 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
     reader.onload = () => {
       try {
         const parsed: unknown = JSON.parse(String(reader.result));
-        if (!isSafePresetList(parsed)) {
+        const clean = sanitizePresetList(parsed);
+        if (!clean || clean.length === 0) {
           setImportError('Invalid scenario JSON format.');
           return;
         }
         setImportError(null);
-        setCustomPresets(parsed);
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed));
+        // Merge imported presets with existing library (deduplicate by id, keep newest 50)
+        setCustomPresets((prev) => {
+          const seen = new Set(clean.map((p) => p.id));
+          const merged = [...clean, ...prev.filter((p) => !seen.has(p.id))].slice(0, 50);
+          try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+          } catch {
+            // Ignore storage quota errors
+          }
+          return merged;
+        });
       } catch {
         setImportError('Could not parse JSON file.');
       }
@@ -379,7 +427,7 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
   });
 
   const patchMorph = (morphPatch: Partial<PatientState['morphology']>, reason?: string) => {
-    onPatch({ morphology: { ...state.morphology, ...morphPatch } }, 0, reason);
+    onPatch({ morphology: morphPatch }, 0, reason);
   };
 
   const pushRemoteOverlay = (overlay: RemoteOverlayId) => {
@@ -401,6 +449,27 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
   const profSpec = PATIENT_PROFILES[state.profile || 'adult'];
   const picuCases = CLINICAL_SCENARIOS.filter((s) => s.category === 'PALS / PICU');
   const adultCases = CLINICAL_SCENARIOS.filter((s) => s.category !== 'PALS / PICU');
+
+  const previewHr = getEffectiveHr(state);
+  const previewPulseless = isPatientPulseless(state);
+  const previewSbp = previewPulseless ? 0 : Math.round(state.sbp || 92);
+  const previewDbp = previewPulseless ? 0 : Math.round(state.dbp || 58);
+
+  const energySteps =
+    state.profile === 'adult' ? [50, 70, 100, 120, 150, 200, 300, 360] : [5, 10, 15, 20, 30, 50, 70, 100, 150];
+  const stepEnergy = (dir: -1 | 1) => {
+    const idx = energySteps.findIndex((e) => e >= state.defib.energyJoules);
+    const curIdx = idx === -1 ? energySteps.length - 1 : idx;
+    const nextIdx = Math.max(0, Math.min(energySteps.length - 1, curIdx + dir));
+    const nextJ = energySteps[nextIdx];
+    const patch: Partial<DefibState> = { energyJoules: nextJ };
+    if (state.defib.charged || state.defib.charging) {
+      patch.charged = false;
+      patch.charging = false;
+    }
+    if (onUpdateDefib) onUpdateDefib(patch, `Defib Energy → ${nextJ} J`);
+    else onPatch({ defib: patch }, 0, `Defib Energy → ${nextJ} J`);
+  };
 
   return (
     <section
@@ -438,12 +507,17 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
         </div>
 
         <div className="flex w-full items-center justify-between gap-1.5 sm:w-auto sm:justify-end">
-          <div className="flex items-center gap-0.5 rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] px-1.5 py-0.5">
-            <Clock className="mr-1 h-3.5 w-3.5 text-[var(--alnas-cyan)]" />
+          <div
+            role="group"
+            aria-label="Transition speed"
+            className="flex items-center gap-0.5 rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] px-1.5 py-0.5"
+          >
+            <Clock className="mr-1 h-3.5 w-3.5 text-[var(--alnas-cyan)]" aria-hidden="true" />
             {TRANSITION_OPTIONS.map((sec) => (
               <button
                 key={sec}
                 type="button"
+                aria-pressed={transitionSec === sec}
                 onClick={() => setTransitionSec(sec)}
                 className={`vp-num cursor-pointer border-b-2 px-1.5 py-0.5 text-[13px] font-bold transition ${
                   transitionSec === sec
@@ -494,12 +568,8 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
               LIVE · {RHYTHM_MAP[state.rhythm].shortName}
             </span>
             <span className="vp-num shrink-0 text-slate-300">
-              HR{' '}
-              {state.rhythm === 'asystole' || state.rhythm === 'vfib_coarse' || state.rhythm === 'vfib_fine'
-                ? 0
-                : Math.round(state.hr)}{' '}
-              · {state.pulseless ? '0/0' : `${Math.round(state.sbp)}/${Math.round(state.dbp)}`} · SpO₂{' '}
-              {state.pulseless ? 0 : Math.round(state.spo2)}%
+              HR {previewHr} · {previewPulseless ? '0/0' : `${previewSbp}/${previewDbp}`} · SpO₂{' '}
+              {previewPulseless ? 0 : Math.round(state.spo2)}%
             </span>
           </div>
           <div className="vp-oscilloscope h-[108px] w-full">
@@ -532,10 +602,10 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
         )}
       </div>
 
-      {/* ALL-VITALS ALWAYS-ON INTERACTIVE SCRUB DECK (Hidden on Dräger tab so Ventilator controls sit above the fold on mobile) */}
+      {/* ALL-VITALS ALWAYS-ON INTERACTIVE SCRUB DECK */}
       {tab !== 'drager' && <AllVitalsBar state={state} transitionSec={transitionSec} onPatch={onPatch} />}
 
-      {/* 6 CLEAN UNDERLINE SECTION TABS (Scrollable at 390px -> 0px page overflow, 6-col grid on sm+) */}
+      {/* 6 CLEAN UNDERLINE SECTION TABS */}
       <div
         role="tablist"
         aria-label="Controller sections"
@@ -551,9 +621,11 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
         ].map(({ id, label, icon: Icon }) => (
           <button
             key={id}
+            id={`vp-tab-${id}`}
             type="button"
             role="tab"
             aria-selected={tab === id}
+            aria-controls="vp-controller-panel"
             onClick={() => setTab(id as ControllerTab)}
             className={`flex min-h-[44px] min-w-[74px] flex-1 shrink-0 cursor-pointer flex-col items-center justify-center gap-0.5 border-b-2 px-1.5 py-1.5 transition sm:min-w-0 sm:flex-row sm:gap-1 ${
               tab === id
@@ -568,19 +640,24 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
       </div>
 
       {/* SCROLLABLE TAB BODY */}
-      <div className="min-h-0 flex-1 overflow-y-auto p-3">
-        {/* ── TAB 1: RHYTHMS (INSTANT SEARCH + CATEGORIES + 32 RHYTHMS) ────── */}
+      <div
+        id="vp-controller-panel"
+        role="tabpanel"
+        aria-labelledby={`vp-tab-${tab}`}
+        className="min-h-0 flex-1 overflow-y-auto p-3"
+      >
+        {/* ── TAB 1: RHYTHMS (INSTANT SEARCH + CATEGORIES + 40 RHYTHMS) ────── */}
         {tab === 'rhythms' && (
           <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-2">
-              <div className="relative flex-1 min-w-[160px]">
+              <div className="relative min-w-[160px] flex-1">
                 <Search className="pointer-events-none absolute top-1/2 left-2.5 h-4 w-4 -translate-y-1/2 text-[var(--vp-muted)]" />
                 <input
                   type="search"
                   value={rhythmQuery}
                   onChange={(e) => setRhythmQuery(e.target.value)}
                   aria-label="Search arrhythmias"
-                  placeholder="Search rhythms (SVT, JET, Wellens, VF...)"
+                  placeholder="Search 40 rhythms (SVT, JET, DDD, Wellens, VF...)"
                   className="min-h-[38px] w-full rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] py-1 pr-2.5 pl-8 text-[13px] text-[var(--vp-text)] placeholder:text-[var(--vp-muted)]"
                 />
               </div>
@@ -598,9 +675,14 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
               </label>
             </div>
 
-            <div className="flex flex-nowrap gap-1 overflow-x-auto whitespace-nowrap border-b border-[var(--vp-border)] pb-1">
+            <div
+              role="group"
+              aria-label="Rhythm categories"
+              className="flex flex-nowrap gap-1 overflow-x-auto whitespace-nowrap border-b border-[var(--vp-border)] pb-1"
+            >
               <button
                 type="button"
+                aria-pressed={rhythmCat === 'all'}
                 onClick={() => setRhythmCat('all')}
                 className={`shrink-0 cursor-pointer border-b-2 px-2 py-1 text-[13px] font-bold ${
                   rhythmCat === 'all'
@@ -614,6 +696,7 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
                 <button
                   key={c.id}
                   type="button"
+                  aria-pressed={rhythmCat === c.id}
                   onClick={() => setRhythmCat(c.id)}
                   className={`shrink-0 cursor-pointer border-b-2 px-2 py-1 text-[13px] font-bold ${
                     rhythmCat === c.id
@@ -645,6 +728,7 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
                     <button
                       key={r.id}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => onSelectRhythm(r.id, keepVitalsOnRhythmChange, transitionSec)}
                       className={`flex min-h-[58px] cursor-pointer flex-col items-start justify-between rounded-md border p-2.5 text-left transition ${
                         active
@@ -693,7 +777,6 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
         {/* ── TAB 2: WAVEFORM MORPHOLOGY, ELECTROLYTES, ARTIFACTS & FINE VITALS ─ */}
         {tab === 'vitals' && (
           <div className="space-y-4">
-            {/* Group A: ECG Morphology, Electrolytes & Clinical Traps */}
             <div className="space-y-3">
               <h3 className="text-xs font-bold text-[var(--vp-text-secondary)]">
                 ECG Morphology, Electrolytes &amp; Clinical Traps
@@ -735,8 +818,8 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
                       onChange={(e) => {
                         const kVal = Number(e.target.value);
                         onPatch({
-                          morphology: { ...state.morphology, potassium: kVal },
-                          labs: { ...state.labs, k: kVal },
+                          morphology: { potassium: kVal },
+                          labs: { k: kVal },
                         });
                       }}
                       className="vp-slider mt-1.5 w-full"
@@ -785,7 +868,8 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
                         patchMorph(
                           {
                             stemiTerritory: e.target.value as StemiTerritory,
-                            stElevationMm: e.target.value === 'none' ? 0 : Math.max(3.5, state.morphology.stElevationMm),
+                            stElevationMm:
+                              e.target.value === 'none' ? 0 : Math.max(3.5, state.morphology.stElevationMm),
                           },
                           `STEMI Territory → ${e.target.value}`
                         )
@@ -805,7 +889,9 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
                     <span className="mb-1 block font-semibold text-[var(--vp-muted)]">PVC Ectopy</span>
                     <select
                       value={state.morphology.ectopy}
-                      onChange={(e) => patchMorph({ ectopy: e.target.value as EctopyPattern }, `Ectopy → ${e.target.value}`)}
+                      onChange={(e) =>
+                        patchMorph({ ectopy: e.target.value as EctopyPattern }, `Ectopy → ${e.target.value}`)
+                      }
                       className="w-full rounded-md border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2 py-1.5 text-xs text-[var(--vp-text)]"
                     >
                       <option value="none">None</option>
@@ -820,7 +906,9 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
                     <span className="mb-1 block font-semibold text-[var(--vp-muted)]">ECG Artifacts</span>
                     <select
                       value={state.morphology.artifact}
-                      onChange={(e) => patchMorph({ artifact: e.target.value as EcgArtifact }, `Artifact → ${e.target.value}`)}
+                      onChange={(e) =>
+                        patchMorph({ artifact: e.target.value as EcgArtifact }, `Artifact → ${e.target.value}`)
+                      }
                       className="w-full rounded-md border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2 py-1.5 text-xs text-[var(--vp-text)]"
                     >
                       <option value="none">Clean Signal</option>
@@ -844,14 +932,17 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
                     <button
                       key={v}
                       type="button"
-                      onClick={() => onPatch({ abpVariant: v, pulseless: v === 'pulseless' }, 0, `ABP → ${v}`)}
-                      className={`cursor-pointer rounded border px-2 py-1 text-xs font-semibold capitalize ${
+                      aria-pressed={state.abpVariant === v}
+                      onClick={() =>
+                        onPatch({ abpVariant: v, pulseless: v === 'pulseless' }, 0, `ABP → ${ABP_LABELS[v]}`)
+                      }
+                      className={`cursor-pointer rounded border px-2 py-1 text-xs font-semibold ${
                         state.abpVariant === v
                           ? 'border-[var(--alnas-heart)] bg-[var(--vp-danger-bg)] text-[var(--vp-abp)]'
                           : 'border-[var(--vp-border)] bg-[var(--vp-surface)] text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
                       }`}
                     >
-                      {v}
+                      {ABP_LABELS[v]}
                     </button>
                   ))}
                 </div>
@@ -861,26 +952,35 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
                 <div className="mb-1.5 text-xs font-bold text-[var(--vp-etco2)]">Capnography Shape</div>
                 <div className="flex flex-wrap gap-1">
                   {(
-                    ['normal', 'bronchospasm', 'hypoventilation', 'hyperventilation', 'rebreathing', 'cpr_low', 'apnea'] as CapnoVariant[]
+                    [
+                      'normal',
+                      'bronchospasm',
+                      'hypoventilation',
+                      'hyperventilation',
+                      'rebreathing',
+                      'cpr_low',
+                      'apnea',
+                    ] as CapnoVariant[]
                   ).map((v) => (
                     <button
                       key={v}
                       type="button"
-                      onClick={() => onPatch({ capnoVariant: v }, 0, `Capnogram → ${v}`)}
-                      className={`cursor-pointer rounded border px-2 py-1 text-xs font-semibold capitalize ${
+                      aria-pressed={state.capnoVariant === v}
+                      onClick={() => onPatch({ capnoVariant: v }, 0, `Capnogram → ${CAPNO_LABELS[v]}`)}
+                      className={`cursor-pointer rounded border px-2 py-1 text-xs font-semibold ${
                         state.capnoVariant === v
                           ? 'border-[var(--alnas-warm)] bg-[var(--vp-warn-bg)] text-[var(--vp-etco2)]'
                           : 'border-[var(--vp-border)] bg-[var(--vp-surface)] text-[var(--vp-muted)] hover:text-[var(--vp-text)]'
                       }`}
                     >
-                      {v === 'bronchospasm' ? 'Shark-Fin' : v}
+                      {CAPNO_LABELS[v]}
                     </button>
                   ))}
                 </div>
               </div>
             </div>
 
-            {/* Group C: Expanded Fine Sliders (BP, SpO2, EtCO2, RR, Temp, CVP) */}
+            {/* Group C: Expanded Fine Sliders */}
             <div className="space-y-2 border-t border-[var(--vp-border)] pt-3">
               <h3 className="text-xs font-bold text-[var(--vp-text-secondary)]">Expanded Parameter Sliders</h3>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -904,7 +1004,11 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
                         sbp: val,
                         dbp: nextDbp,
                         pulseless: nextPulseless,
-                        abpVariant: nextPulseless ? 'pulseless' : state.abpVariant === 'pulseless' ? 'normal' : state.abpVariant,
+                        abpVariant: nextPulseless
+                          ? 'pulseless'
+                          : state.abpVariant === 'pulseless'
+                          ? 'normal'
+                          : state.abpVariant,
                       },
                       transitionSec,
                       `SBP → ${val}/${nextDbp}`
@@ -954,7 +1058,8 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
           <div className="space-y-2.5">
             {state.profile !== 'adult' && (
               <div className="rounded-md border border-[var(--alnas-cyan)]/40 bg-[var(--vp-active-bg)] px-3 py-2 text-xs text-[var(--vp-text)]">
-                <strong>PALS Weight-Based Dosing ({state.weightKg} kg):</strong> Doses automatically calculated per kg.
+                <strong>PALS Weight-Based Dosing ({state.weightKg} kg):</strong> Doses automatically calculated per
+                kg.
               </div>
             )}
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -1040,14 +1145,18 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
                   >
                     <Download className="h-3 w-3" /> Export
                   </button>
-                  <label className="flex min-h-[28px] cursor-pointer items-center gap-1 rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2 text-xs font-semibold text-[var(--vp-text)]">
+                  <label className="relative flex min-h-[28px] cursor-pointer items-center gap-1 rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2 text-xs font-semibold text-[var(--vp-text)] focus-within:ring-2 focus-within:ring-[var(--alnas-cyan)]">
                     <Upload className="h-3 w-3" /> Import
-                    <input type="file" accept=".json" onChange={importPresets} className="hidden" />
+                    <input type="file" accept=".json" onChange={importPresets} className="sr-only" />
                   </label>
                 </div>
               </div>
 
-              {importError && <p className="mb-2 text-xs font-semibold text-[var(--alnas-heart)]">{importError}</p>}
+              {importError && (
+                <p role="alert" className="mb-2 text-xs font-semibold text-[var(--alnas-heart)]">
+                  {importError}
+                </p>
+              )}
 
               <div className="flex gap-1.5">
                 <input
@@ -1061,7 +1170,7 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
                 <button
                   type="button"
                   onClick={savePreset}
-                  className="flex cursor-pointer items-center gap-1 rounded-md bg-[#0076a3] px-3 py-1.5 text-[13px] font-bold text-white hover:bg-[#008fc1]"
+                  className="flex cursor-pointer items-center gap-1 rounded-md bg-[#0076a3] px-3 py-1.5 text-[13px] font-bold text-white hover:bg-[#005d82]"
                 >
                   <BookmarkPlus className="h-3.5 w-3.5" /> Save
                 </button>
@@ -1107,7 +1216,7 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
             activeManeuver={activeManeuver}
             isDarkTheme={isDarkTheme}
             onUpdateVent={(vp, reason) =>
-              onUpdateVent ? onUpdateVent(vp, reason) : onPatch({ vent: { ...state.vent, ...vp } }, 0, reason)
+              onUpdateVent ? onUpdateVent(vp, reason) : onPatch({ vent: vp }, 0, reason)
             }
             onTriggerManeuver={(k, d) => onTriggerManeuver?.(k, d)}
             onPauseVentAudio={() => onPauseVentAudio?.()}
@@ -1116,7 +1225,7 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
           />
         )}
 
-        {/* ── TAB 5: REMOTE SCREEN CONTROL, MULTI-LEAD, SENSORS & CUES ─────── */}
+        {/* ── TAB 5: REMOTE SCREEN, RESUSCITATION, MULTI-LEAD & SENSORS ─────── */}
         {tab === 'screen' && (
           <div className="space-y-4">
             {/* 1. Remote Push to Student Monitor Screen */}
@@ -1174,7 +1283,215 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
               </div>
             </div>
 
-            {/* 2. Broadcast Live Clinical Cue Banner to Student Monitor */}
+            {/* 2. Remote Resuscitation, Defib, TCP Pacer & Capture Threshold */}
+            {(onCharge || onToggleCpr || onUpdateDefib) && (
+              <div className="space-y-2.5 rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="flex items-center gap-1.5 text-xs font-bold text-[var(--vp-text)]">
+                    <Zap className="h-3.5 w-3.5 text-[var(--alnas-warm)]" /> Remote Resuscitation &amp; Pacing
+                  </h3>
+                  <span className="vp-num text-xs font-semibold text-[var(--vp-muted)]">
+                    Shocks: {state.defib.shockCount} · Cap Thr {state.defib.pacerThresholdMa} mA
+                  </span>
+                </div>
+
+                {/* Defib & Resuscitation Row */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex items-center rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-1">
+                    <button
+                      type="button"
+                      onClick={() => stepEnergy(-1)}
+                      aria-label="Decrease remote defibrillator energy"
+                      className="min-h-[34px] min-w-[26px] cursor-pointer text-xs font-bold text-[var(--vp-text)]"
+                    >
+                      −
+                    </button>
+                    <span className="vp-num px-1.5 text-xs font-bold text-[var(--vp-text)]">
+                      {state.defib.energyJoules} J
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => stepEnergy(1)}
+                      aria-label="Increase remote defibrillator energy"
+                      className="min-h-[34px] min-w-[26px] cursor-pointer text-xs font-bold text-[var(--vp-text)]"
+                    >
+                      +
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    aria-pressed={state.defib.syncMode}
+                    onClick={() => {
+                      const patch = { syncMode: !state.defib.syncMode };
+                      if (onUpdateDefib) onUpdateDefib(patch, `SYNC ${!state.defib.syncMode ? 'ON' : 'OFF'}`);
+                      else onPatch({ defib: patch }, 0, `SYNC ${!state.defib.syncMode ? 'ON' : 'OFF'}`);
+                    }}
+                    className={`min-h-[34px] cursor-pointer rounded border px-2.5 text-xs font-bold ${
+                      state.defib.syncMode
+                        ? 'border-[var(--alnas-cyan)] bg-[var(--vp-active-bg)] text-[var(--alnas-cyan-strong)]'
+                        : 'border-[var(--vp-border)] bg-[var(--vp-surface)] text-[var(--vp-muted)]'
+                    }`}
+                  >
+                    SYNC {state.defib.syncMode ? 'ON' : 'OFF'}
+                  </button>
+
+                  {onCharge && (
+                    <button
+                      type="button"
+                      onClick={onCharge}
+                      disabled={state.defib.charging}
+                      className="min-h-[34px] cursor-pointer rounded bg-[#b86f00] px-2.5 text-xs font-bold text-white hover:bg-[#995c00] disabled:opacity-50"
+                    >
+                      {state.defib.charging ? 'Charging…' : state.defib.charged ? 'Ready' : 'Charge'}
+                    </button>
+                  )}
+
+                  {onDisarm && (state.defib.charged || state.defib.charging) && (
+                    <button
+                      type="button"
+                      onClick={onDisarm}
+                      className="min-h-[34px] cursor-pointer rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2.5 text-xs font-bold text-[var(--vp-text)]"
+                    >
+                      Disarm
+                    </button>
+                  )}
+
+                  {onDeliverShock && (
+                    <button
+                      type="button"
+                      onClick={onDeliverShock}
+                      disabled={!state.defib.charged}
+                      className="min-h-[34px] cursor-pointer rounded bg-[#c91423] px-3 text-xs font-bold text-white hover:bg-[#a6101d] disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      SHOCK
+                    </button>
+                  )}
+
+                  {onToggleCpr && (
+                    <button
+                      type="button"
+                      aria-pressed={state.cprActive}
+                      onClick={onToggleCpr}
+                      className={`min-h-[34px] cursor-pointer rounded border px-2.5 text-xs font-bold ${
+                        state.cprActive
+                          ? 'border-[#c91423] bg-[#c91423] text-white'
+                          : 'border-[var(--vp-border)] bg-[var(--vp-surface)] text-[var(--vp-text)]'
+                      }`}
+                    >
+                      {state.cprActive ? 'Stop CPR' : 'Start CPR'}
+                    </button>
+                  )}
+
+                  {onNibpMeasure && (
+                    <button
+                      type="button"
+                      onClick={onNibpMeasure}
+                      className="flex min-h-[34px] cursor-pointer items-center gap-1 rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2.5 text-xs font-bold text-[var(--vp-text)] hover:border-[var(--alnas-cyan)]"
+                    >
+                      <Gauge className="h-3.5 w-3.5" /> NIBP
+                    </button>
+                  )}
+
+                  {onApplyMagnet && (
+                    <button
+                      type="button"
+                      onClick={onApplyMagnet}
+                      title="Apply Pacemaker Magnet (DOO/VOO asynchronous mode)"
+                      className="flex min-h-[34px] cursor-pointer items-center gap-1 rounded border border-[var(--alnas-purple)]/60 bg-[var(--vp-picu-bg)] px-2.5 text-xs font-bold text-[var(--alnas-purple)]"
+                    >
+                      <Magnet className="h-3.5 w-3.5" /> Magnet
+                    </button>
+                  )}
+                </div>
+
+                {/* TCP Pacer + Editable Capture Threshold */}
+                <div className="grid grid-cols-1 gap-2 border-t border-[var(--vp-border)] pt-2 sm:grid-cols-3">
+                  <div className="flex items-center justify-between gap-2 rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2.5 py-1.5">
+                    <button
+                      type="button"
+                      aria-pressed={state.defib.pacerActive}
+                      onClick={() => {
+                        const patch = { pacerActive: !state.defib.pacerActive };
+                        if (onUpdateDefib)
+                          onUpdateDefib(patch, `TCP Pacer ${!state.defib.pacerActive ? 'ON' : 'OFF'}`);
+                        else onPatch({ defib: patch }, 0, `TCP Pacer ${!state.defib.pacerActive ? 'ON' : 'OFF'}`);
+                      }}
+                      className={`flex min-h-[30px] cursor-pointer items-center gap-1 rounded px-2 text-xs font-bold ${
+                        state.defib.pacerActive
+                          ? 'bg-[#0076a3] text-white'
+                          : 'border border-[var(--vp-border)] bg-[var(--vp-ground)] text-[var(--vp-muted)]'
+                      }`}
+                    >
+                      <Radio className="h-3.5 w-3.5" /> TCP {state.defib.pacerActive ? 'ON' : 'OFF'}
+                    </button>
+                    <label className="flex items-center gap-1 text-xs">
+                      <span className="text-[var(--vp-muted)]">ppm</span>
+                      <input
+                        type="number"
+                        min={30}
+                        max={180}
+                        step={5}
+                        aria-label="Remote pacer rate"
+                        value={state.defib.pacerRate}
+                        onChange={(e) => {
+                          const v = Math.max(30, Math.min(180, Number(e.target.value) || 70));
+                          if (onUpdateDefib) onUpdateDefib({ pacerRate: v });
+                          else onPatch({ defib: { pacerRate: v } });
+                        }}
+                        className="vp-num w-14 rounded border border-[var(--vp-border)] bg-[var(--vp-ground)] px-1 py-0.5 text-center font-bold text-[var(--vp-text)]"
+                      />
+                    </label>
+                  </div>
+
+                  <label className="block rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2.5 py-1.5 text-xs">
+                    <div className="flex justify-between text-[var(--vp-muted)]">
+                      <span>Output (mA)</span>
+                      <strong className="vp-num text-[var(--vp-text)]">{state.defib.pacerMa} mA</strong>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={200}
+                      step={5}
+                      aria-label="Remote pacer current mA"
+                      value={state.defib.pacerMa}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        if (onUpdateDefib) onUpdateDefib({ pacerMa: v });
+                        else onPatch({ defib: { pacerMa: v } });
+                      }}
+                      className="vp-slider mt-1 w-full"
+                    />
+                  </label>
+
+                  <label className="block rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2.5 py-1.5 text-xs">
+                    <div className="flex justify-between text-[var(--vp-muted)]">
+                      <span>Capture Threshold</span>
+                      <strong className="vp-num text-[var(--alnas-cyan-strong)]">
+                        {state.defib.pacerThresholdMa} mA
+                      </strong>
+                    </div>
+                    <input
+                      type="range"
+                      min={20}
+                      max={140}
+                      step={5}
+                      aria-label="Pacer capture threshold mA"
+                      value={state.defib.pacerThresholdMa}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        if (onUpdateDefib) onUpdateDefib({ pacerThresholdMa: v }, `Pacer Capture Threshold → ${v} mA`);
+                        else onPatch({ defib: { pacerThresholdMa: v } }, 0, `Pacer Capture Threshold → ${v} mA`);
+                      }}
+                      className="vp-slider mt-1 w-full"
+                    />
+                  </label>
+                </div>
+              </div>
+            )}
+
+            {/* 3. Broadcast Live Clinical Cue Banner to Student Monitor */}
             <div className="rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] p-3">
               <div className="mb-2 flex items-center justify-between">
                 <h3 className="flex items-center gap-1.5 text-xs font-bold text-[var(--vp-text)]">
@@ -1207,7 +1524,7 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
                   type="button"
                   onClick={() => sendClinicalCue(cueDraft)}
                   disabled={!cueDraft.trim()}
-                  className="cursor-pointer rounded-md bg-[#0076a3] px-3 py-1.5 text-[13px] font-bold text-white hover:bg-[#008fc1] disabled:opacity-40"
+                  className="cursor-pointer rounded-md bg-[#0076a3] px-3 py-1.5 text-[13px] font-bold text-white hover:bg-[#005d82] disabled:opacity-40"
                 >
                   Send
                 </button>
@@ -1227,8 +1544,8 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
               </div>
             </div>
 
-            {/* 3. Multi-Lead ECG Display Mode + Lead / Sweep / Gain */}
-            <div className="rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] p-3 space-y-3">
+            {/* 4. Multi-Lead ECG Display Mode + Lead / Sweep / Gain */}
+            <div className="space-y-3 rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] p-3">
               <div>
                 <h3 className="mb-1.5 text-xs font-bold text-[var(--vp-text)]">Simultaneous Multi-Lead ECG Display</h3>
                 <div className="grid grid-cols-3 gap-1.5">
@@ -1242,6 +1559,7 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
                     <button
                       key={m.id}
                       type="button"
+                      aria-pressed={(state.morphology.displayMode || 'single') === m.id}
                       onClick={() => patchMorph({ displayMode: m.id }, `ECG Display → ${m.label}`)}
                       className={`min-h-[38px] cursor-pointer rounded-md border px-2 text-xs font-bold transition ${
                         (state.morphology.displayMode || 'single') === m.id
@@ -1263,6 +1581,9 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
                       <button
                         key={ld}
                         type="button"
+                        aria-pressed={
+                          state.morphology.leadView === ld && (state.morphology.displayMode || 'single') === 'single'
+                        }
                         onClick={() => patchMorph({ leadView: ld, displayMode: 'single' }, `Lead → ${ld}`)}
                         className={`cursor-pointer rounded border px-2 py-1 text-xs font-bold ${
                           state.morphology.leadView === ld && (state.morphology.displayMode || 'single') === 'single'
@@ -1298,6 +1619,7 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
                   <div className="flex gap-1.5">
                     <button
                       type="button"
+                      aria-pressed={state.hideRhythmBanner}
                       onClick={() => onPatch({ hideRhythmBanner: !state.hideRhythmBanner }, 0, 'Toggled Blind OSCE')}
                       className={`flex min-h-[36px] flex-1 cursor-pointer items-center justify-center gap-1 rounded-md border px-2 text-xs font-bold ${
                         state.hideRhythmBanner
@@ -1311,6 +1633,7 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
 
                     <button
                       type="button"
+                      aria-pressed={state.alarmsMuted}
                       onClick={() => onPatch({ alarmsMuted: !state.alarmsMuted }, 0, 'Toggled Monitor Alarm Silence')}
                       className={`flex min-h-[36px] cursor-pointer items-center justify-center gap-1 rounded-md border px-2.5 text-xs font-bold ${
                         state.alarmsMuted
@@ -1327,7 +1650,7 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
                     <input
                       type="checkbox"
                       checked={state.defib.autoConvertOnShock}
-                      onChange={(e) => onPatch({ defib: { ...state.defib, autoConvertOnShock: e.target.checked } })}
+                      onChange={(e) => onPatch({ defib: { autoConvertOnShock: e.target.checked } })}
                     />
                     Auto-convert shockable rhythms on Defib
                   </label>
@@ -1335,16 +1658,25 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
               </div>
             </div>
 
-            {/* 4. Progressive Sensor Attachment (SimMon) */}
+            {/* 5. Bedside Sensors & Leads */}
             <div className="rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] p-3">
               <div className="mb-2 flex items-center justify-between">
-                <h3 className="text-xs font-bold text-[var(--vp-text)]">Progressive Sensors (SimMon)</h3>
+                <h3 className="text-xs font-bold text-[var(--vp-text)]">Bedside Sensors &amp; Leads</h3>
                 <div className="flex gap-1.5">
                   <button
                     type="button"
                     onClick={() =>
                       onPatch({
-                        sensors: { ecg: true, spo2: true, abp: true, nibp: true, etco2: true, resp: true, temp: true, cvp: true },
+                        sensors: {
+                          ecg: true,
+                          spo2: true,
+                          abp: true,
+                          nibp: true,
+                          etco2: true,
+                          resp: true,
+                          temp: true,
+                          cvp: true,
+                        },
                       })
                     }
                     className="cursor-pointer rounded border border-[var(--alnas-emerald)]/50 bg-[var(--vp-ok-bg)] px-2 py-0.5 text-xs font-semibold text-[var(--alnas-emerald)]"
@@ -1355,7 +1687,16 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
                     type="button"
                     onClick={() =>
                       onPatch({
-                        sensors: { ecg: false, spo2: false, abp: false, nibp: false, etco2: false, resp: false, temp: false, cvp: false },
+                        sensors: {
+                          ecg: false,
+                          spo2: false,
+                          abp: false,
+                          nibp: false,
+                          etco2: false,
+                          resp: false,
+                          temp: false,
+                          cvp: false,
+                        },
                       })
                     }
                     className="cursor-pointer rounded border border-[var(--vp-border)] bg-[var(--vp-surface)] px-2 py-0.5 text-xs font-semibold text-[var(--vp-muted)]"
@@ -1374,7 +1715,7 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
                       aria-pressed={on}
                       onClick={() =>
                         onPatch(
-                          { sensors: { ...state.sensors, [key]: !on } },
+                          { sensors: { [key]: !on } },
                           0,
                           `Sensor ${key.toUpperCase()} ${!on ? 'Attached' : 'Detached'}`
                         )
@@ -1392,7 +1733,7 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
               </div>
             </div>
 
-            {/* 5. Monitor Hardware Skins */}
+            {/* 6. Monitor Hardware Skins */}
             <div className="rounded-md border border-[var(--vp-border)] bg-[var(--vp-ground)] p-3">
               <h3 className="mb-2 text-xs font-bold text-[var(--vp-text)]">Monitor Hardware Skin</h3>
               <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
@@ -1407,6 +1748,7 @@ export const ControllerView: React.FC<ControllerViewProps> = ({
                   <button
                     key={sk.id}
                     type="button"
+                    aria-pressed={state.skin === sk.id}
                     onClick={() => onPatch({ skin: sk.id }, 0, `Skin → ${sk.label}`)}
                     className={`min-h-[40px] cursor-pointer rounded-md border px-2 text-xs font-bold transition ${
                       state.skin === sk.id
